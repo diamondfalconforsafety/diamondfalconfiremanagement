@@ -79,7 +79,7 @@ R.html = function (rep, company, photoSrc) {
       if (d.legend) h += `<div class="legend-note">Note: ${esc(d.legend)}</div>`;
     } else if (s.mode === 'table') {
       const cols = pdfCols(s);
-      h += `<table><thead><tr><th>Sr.</th>${cols.map(c => `<th>${esc(c.short || c.label)}</th>`).join('')}</tr></thead><tbody>${(s.rows || []).map((r, i) => `<tr><td class="c">${i + 1}</td>${cols.map(c => isNA(c, r) ? '<td class="c">—</td>' : c.type === 'check' ? ck(r[c.key]) : `<td class="${c.result && r[c.key] && c.good && !c.good.includes(r[c.key]) ? 'no' : ''}">${esc(valTxt(r[c.key]))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="c na">No items recorded</td></tr>`}</tbody></table>`;
+      h += `<table class="${cols.length > 14 ? 'dense2' : cols.length > 9 ? 'dense' : ''}"><thead><tr><th>Sr.</th>${cols.map(c => `<th>${esc(c.short || c.label)}</th>`).join('')}</tr></thead><tbody>${(s.rows || []).map((r, i) => `<tr><td class="c">${i + 1}</td>${cols.map(c => isNA(c, r) ? '<td class="c">—</td>' : c.type === 'check' ? ck(r[c.key]) : `<td class="${c.result && r[c.key] && c.good && !c.good.includes(r[c.key]) ? 'no' : ''}">${esc(valTxt(r[c.key]))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="c na">No items recorded</td></tr>`}</tbody></table>`;
       if (d.legend) h += `<div class="legend-note">Note: ${esc(d.legend)}</div>`;
     } else if (s.mode === 'checklist') {
       const fields = (d.fields || []).filter(f => s.fields && s.fields[f.key]);

@@ -233,6 +233,7 @@ table.et { border-collapse: separate; border-spacing: 0; font-size: .84rem; min-
 .rpt table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
 .rpt th, .rpt td { border: 1px solid #9aa3b5; padding: 3px 5px; font-size: 10.5px; vertical-align: middle; }
 .rpt th { background: #e6eaf2; font-weight: 700; text-align: center; }
+.rpt { overflow-wrap: anywhere; } .rpt table.dense th, .rpt table.dense td { font-size: 9.5px; padding: 2px 3px; } .rpt table.dense2 th, .rpt table.dense2 td { font-size: 8.5px; padding: 2px 2px; } .rpt table.dense2 th { word-break: break-word; } /* wide tables stay inside the page */
 .rpt td.c { text-align: center; } .rpt .ok { color: #0d7a52; font-weight: 700; } .rpt .no { color: #c4261d; font-weight: 800; background: #fdecea; } .rpt .na { color: #6b7280; }
 .rpt .info td { font-size: 11px; } .rpt .info td.k { background: #f3f5f9; font-weight: 700; width: 15%; }
 .rpt .sec-title { background: #22396b; color: #fff; padding: 5px 8px; font-weight: 700; font-size: 12px; margin-top: 12px; display: flex; gap: 10px; }

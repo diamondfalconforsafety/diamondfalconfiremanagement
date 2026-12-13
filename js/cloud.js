@@ -70,8 +70,7 @@ const C = DF.Cloud = {
     if (!C.sup) { try { C.sup = (await db.collection('supervisors').doc(user.uid).get()).exists; } catch { C.sup = false; } }
     const reps = [...mem.reports.values()].filter(r => !r.deleted && r.type !== 'checklist');
     C.peopleStats(true);
-    const k = 'dfs_q1_' + user.uid; let done = false; try { done = !!localStorage.getItem(k); } catch {}
-    if (!done) Promise.all(reps.filter(r => r.status === 'submitted').map(r => C.queue(r))).then(() => { try { localStorage.setItem(k, '1'); } catch {} }).catch(() => {}); // tried again next time if the rules are not published yet
+    C.syncQueue(reps).catch(e => console.warn('queue sync', e));
   },
   // my line in the supervisor's user list (written only when the numbers change)
   peopleStats(force) {
@@ -85,13 +84,19 @@ const C = DF.Cloud = {
     const s = mem.sites.get(r.site_id) || {}; const m = C.me();
     return db.collection('queue').doc(user.uid + '_' + r.id).set({ id: user.uid + '_' + r.id, uid: user.uid, report_id: r.id, report_no: r.report_no || '', type: r.type, site_name: s.name || '', inspection_date: r.inspection_date || null, defects_count: r.defects_count || 0, tech_name: m.name, tech_email: user.email, submitted_at: nowSql() });
   },
+  // every start: my submitted reports are in the Approvals list, and nothing else of mine is
+  async syncQueue(reps) {
+    const snap = await db.collection('queue').where('uid', '==', user.uid).get();
+    const have = new Set(snap.docs.map(d => d.data().report_id)); const sub = new Set(reps.filter(r => r.status === 'submitted').map(r => r.id));
+    await Promise.all([...reps.filter(r => sub.has(r.id) && !have.has(r.id)).map(r => C.queue(r)), ...snap.docs.filter(d => !sub.has(d.data().report_id)).map(d => d.ref.delete())]);
+  },
   unqueue(id) { return db.collection('queue').doc(user.uid + '_' + id).delete().catch(() => {}); },
   _mem: () => mem,
   async seenNotice(id) { await col('notices').doc(String(id)).delete().catch(() => {}); },
   // ---- supervisor: other people's accounts (allowed by the database rules only for supervisors)
   sv: {
     ucol: (uid, c) => db.collection('users').doc(uid).collection(c),
-    watchQueue(cb) { return db.collection('queue').onSnapshot(s => cb(s.docs.map(d => d.data()).sort((a, b) => (a.submitted_at || '').localeCompare(b.submitted_at || ''))), e => console.warn('queue', e)); },
+    watchQueue(cb, onErr) { return db.collection('queue').onSnapshot(s => cb(s.docs.map(d => d.data()).sort((a, b) => (a.submitted_at || '').localeCompare(b.submitted_at || ''))), e => { console.warn('queue', e); if (onErr) onErr(e); }); },
     async people() { const s = await db.collection('people').get(); return s.docs.map(d => d.data()).sort((a, b) => (a.name || '').localeCompare(b.name || '')); },
     async supervisors() { const s = await db.collection('supervisors').get(); return [{ uid: '-', email: SUP_EMAIL, name: 'Main administrator', main: true }, ...s.docs.map(d => d.data())]; },
     async setSupervisor(p, on) { const ref = db.collection('supervisors').doc(p.uid); if (on) await ref.set({ uid: p.uid, email: p.email || '', name: p.name || '', added_by: C.me().name, added_at: nowSql() }); else await ref.delete(); },

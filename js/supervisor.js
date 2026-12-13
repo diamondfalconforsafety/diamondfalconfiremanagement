@@ -9,7 +9,7 @@ const { esc, $, $$, ic, toast, modal, confirmDlg, promptDlg, fmtDate, state: S }
 const C = () => DF.Cloud;
 const isSup = () => !!(C() && C().sup);
 const TYPE = { ppm: 'PPM', emergency: 'Emergency', installation: 'Installation', repair: 'Repair' };
-let queue = [], unwatch = null, seenQueue = null;
+let queue = [], unwatch = null, seenQueue = null, qErr = null;
 const notices = () => { try { return [...DF.Cloud._mem().notices.values()].sort((a, b) => (b.at || '').localeCompare(a.at || '')); } catch { return []; } };
 
 // ------------------------------------------------------------------ menu
@@ -24,8 +24,8 @@ DF.afterStart = () => {
   if (isSup() && !unwatch) unwatch = C().sv.watchQueue(list => {
     const before = seenQueue; queue = list; seenQueue = new Set(list.map(q => q.id));
     if (before) { const fresh = list.filter(q => !before.has(q.id)); if (fresh.length) toast(fresh.length === 1 ? `New report for approval: ${fresh[0].report_no} from ${fresh[0].tech_name}` : `${fresh.length} new reports for approval`, 'ok', 6000); }
-    updateCounts(); if (location.hash === '#/sv/approvals') DF.render();
-  });
+    qErr = null; updateCounts(); if (location.hash === '#/sv/approvals') DF.render();
+  }, e => { qErr = e; if (location.hash === '#/sv/approvals') DF.render(); });
   const n = notices(); if (n.length) setTimeout(() => toast(n.length === 1 ? noticeText(n[0]) : `You have ${n.length} new notifications – see Notifications`, n.length === 1 && n[0].act === 'return' ? 'warn' : 'ok', 7000), 2500);
 };
 function updateCounts() { // menu badges without redrawing the page
@@ -62,6 +62,7 @@ const needSup = () => { if (isSup()) return true; DF.shell('dashboard'); $('#pag
 DF.route('/sv/approvals', async () => {
   if (!needSup()) return; DF.shell('sv_appr');
   $('#page').innerHTML = `<div class="page-h"><div><h1>Approvals</h1><div class="sub">Reports submitted by technicians and waiting for your approval</div></div></div>
+    ${qErr ? `<div class="alert err" style="margin-bottom:12px"><b>${esc(errText(qErr))}</b></div>` : ''}
     <div class="card"><div class="card-b flush">${queue.length ? queue.map(q => `<div class="list-item" data-q="${esc(q.id)}"><span class="badge submitted">waiting</span>
       <div class="grow" style="min-width:0"><b>${esc(q.report_no)}</b> <span class="xs muted">${esc(TYPE[q.type] || q.type || '')}</span><div class="small ellipsis">${esc(q.site_name || '')}${q.inspection_date ? ' · ' + esc(q.inspection_date) : ''}</div>
       <div class="xs muted">By ${esc(q.tech_name)} (${esc(q.tech_email || '')}) · sent ${fmtDate(q.submitted_at, true)}${q.defects_count ? ` · <b style="color:var(--bad)">${q.defects_count} deficienc${q.defects_count > 1 ? 'ies' : 'y'}</b>` : ''}</div></div>${ic('back', 'ic flipx')}</div>`).join('')
