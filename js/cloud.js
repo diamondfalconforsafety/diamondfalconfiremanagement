@@ -6,13 +6,16 @@
 'use strict';
 if (!window.DF_CLOUD) return;
 const DF = window.DF;
-const COLLS = ['kv', 'clients', 'sites', 'equipment', 'templates', 'reports', 'attachments', 'activity', 'members', 'presence'];
+const COLLS = ['kv', 'clients', 'sites', 'equipment', 'templates', 'reports', 'attachments', 'activity', 'members', 'presence', ...(window.DF_OPEN ? ['notices'] : [])];
 let app, auth, db, user = null, member = null, mem = null;
 const clean = o => JSON.parse(JSON.stringify(o));
 const idOf = s => (/^\d+$/.test(s) ? +s : s);
 // Open website: anyone can create an account, and each account has its own private workspace (users/<uid>/…)
 const OPEN = !!window.DF_OPEN; const OTP_DAYS = 30;
 const col = c => (OPEN ? db.collection('users').doc(user.uid).collection(c) : db.collection(c));
+// the company's supervisor (main administrator); more supervisors can be added from the app (collection supervisors/)
+const SUP_EMAIL = 'diamondfalconforsafety@gmail.com';
+const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 
 const C = DF.Cloud = {
   config() { if (OPEN) return window.DF_FB_CONFIG || null; try { return JSON.parse(localStorage.getItem('dfs_fb') || 'null') || window.DF_FB_CONFIG || null; } catch { return window.DF_FB_CONFIG || null; } },
@@ -59,6 +62,64 @@ const C = DF.Cloud = {
       }, e => { if (first) { first = false; rej(e); } else console.warn(c, e); });
     })));
     member = mem.members.get(user.uid);
+    if (OPEN) await C.afterOpenInit();
+  },
+  // open website: am I a supervisor? + my entry in the supervisor's user list + reports already waiting for approval
+  async afterOpenInit() {
+    C.sup = (user.email || '').toLowerCase() === SUP_EMAIL;
+    if (!C.sup) { try { C.sup = (await db.collection('supervisors').doc(user.uid).get()).exists; } catch { C.sup = false; } }
+    const reps = [...mem.reports.values()].filter(r => !r.deleted && r.type !== 'checklist');
+    C.peopleStats(true);
+    const k = 'dfs_q1_' + user.uid; let done = false; try { done = !!localStorage.getItem(k); } catch {}
+    if (!done) Promise.all(reps.filter(r => r.status === 'submitted').map(r => C.queue(r))).then(() => { try { localStorage.setItem(k, '1'); } catch {} }).catch(() => {}); // tried again next time if the rules are not published yet
+  },
+  // my line in the supervisor's user list (written only when the numbers change)
+  peopleStats(force) {
+    const reps = [...mem.reports.values()].filter(r => !r.deleted && r.type !== 'checklist');
+    const v = { uid: user.uid, email: user.email, name: C.me().name, reports: reps.length, waiting: reps.filter(r => r.status === 'submitted').length, approved: reps.filter(r => r.status === 'approved').length };
+    const k = JSON.stringify(v); if (!force && k === C._ps) return; C._ps = k;
+    db.collection('people').doc(user.uid).set({ ...v, last_seen: nowSql() }, { merge: true }).catch(e => console.warn('people', e));
+  },
+  // a report submitted for approval appears in the supervisor's Approvals list
+  queue(r) {
+    const s = mem.sites.get(r.site_id) || {}; const m = C.me();
+    return db.collection('queue').doc(user.uid + '_' + r.id).set({ id: user.uid + '_' + r.id, uid: user.uid, report_id: r.id, report_no: r.report_no || '', type: r.type, site_name: s.name || '', inspection_date: r.inspection_date || null, defects_count: r.defects_count || 0, tech_name: m.name, tech_email: user.email, submitted_at: nowSql() });
+  },
+  unqueue(id) { return db.collection('queue').doc(user.uid + '_' + id).delete().catch(() => {}); },
+  _mem: () => mem,
+  async seenNotice(id) { await col('notices').doc(String(id)).delete().catch(() => {}); },
+  // ---- supervisor: other people's accounts (allowed by the database rules only for supervisors)
+  sv: {
+    ucol: (uid, c) => db.collection('users').doc(uid).collection(c),
+    watchQueue(cb) { return db.collection('queue').onSnapshot(s => cb(s.docs.map(d => d.data()).sort((a, b) => (a.submitted_at || '').localeCompare(b.submitted_at || ''))), e => console.warn('queue', e)); },
+    async people() { const s = await db.collection('people').get(); return s.docs.map(d => d.data()).sort((a, b) => (a.name || '').localeCompare(b.name || '')); },
+    async supervisors() { const s = await db.collection('supervisors').get(); return [{ uid: '-', email: SUP_EMAIL, name: 'Main administrator', main: true }, ...s.docs.map(d => d.data())]; },
+    async setSupervisor(p, on) { const ref = db.collection('supervisors').doc(p.uid); if (on) await ref.set({ uid: p.uid, email: p.email || '', name: p.name || '', added_by: C.me().name, added_at: nowSql() }); else await ref.delete(); },
+    async reports(uid) { const s = await C.sv.ucol(uid, 'reports').get(); return s.docs.map(d => d.data()).filter(r => !r.deleted && r.type !== 'checklist').sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')); },
+    async report(uid, id) {
+      const d = await C.sv.ucol(uid, 'reports').doc(String(id)).get(); if (!d.exists) return null;
+      const r = d.data(); const [site, cli, comp, atts] = await Promise.all([
+        r.site_id ? C.sv.ucol(uid, 'sites').doc(String(r.site_id)).get() : null, r.client_id ? C.sv.ucol(uid, 'clients').doc(String(r.client_id)).get() : null,
+        C.sv.ucol(uid, 'kv').doc('company').get(), C.sv.ucol(uid, 'attachments').where('report_id', '==', r.id).get()]);
+      const s = site && site.exists ? site.data() : {}; const c = (comp.exists && comp.data().value) || {};
+      const list = atts.docs.map(x => x.data()).sort((a, b) => a.id - b.id);
+      await Promise.all(list.map(async a => { try { const b = await C.sv.ucol(uid, 'blobs').doc(String(a.id)).get(); a.url = b.exists ? b.data().data : ''; } catch { a.url = ''; } }));
+      return { ...r, site_name: s.name, site_address: s.address, site_city: s.city, client_name: cli && cli.exists ? cli.data().name : null, attachments: list,
+        company: { ...c, logo_url: c.logo_data || 'img/logo.png', logo_file: c.logo_data ? 'custom' : null } };
+    },
+    // approve or return someone's report: status on the report, a line in its history, a notice for the technician
+    async review(uid, id, act, note) {
+      const ref = C.sv.ucol(uid, 'reports').doc(String(id)); const d = await ref.get(); if (!d.exists) throw new DF.ApiError('This report was deleted by its owner', 404);
+      const r = d.data(); const me = C.me().name; const at = nowSql(); const ok = act === 'approve';
+      if (ok && r.status === 'approved') throw new DF.ApiError('This report is already approved', 400);
+      const b = db.batch(); const hid = C.uid(), nid = C.uid();
+      b.update(ref, { status: ok ? 'approved' : 'draft', approved_by_name: ok ? me : null, approved_at: ok ? at : null, review: { act, note: note || null, by: me, at }, updated_at: at });
+      b.set(C.sv.ucol(uid, 'history').doc(String(hid)), { id: hid, report_id: r.id, version: r.version || 1, user_name: me, action: ok ? 'approved' : 'returned', note: note || null, snapshot: clean({ header: r.header || {}, sections: r.sections || [], status: ok ? 'approved' : 'draft' }), created_at: at });
+      b.set(C.sv.ucol(uid, 'notices').doc(String(nid)), { id: nid, report_id: r.id, report_no: r.report_no || '', type: r.type, act, note: note || null, by: me, at });
+      b.delete(db.collection('queue').doc(uid + '_' + r.id));
+      await b.commit();
+    },
+    dropQueue(qid) { return db.collection('queue').doc(qid).delete().catch(() => {}); },
   },
   async ensureMember() {
     const ref = col('members').doc(user.uid); const snap = await ref.get();
@@ -78,7 +139,8 @@ const C = DF.Cloud = {
   me() {
     const m = (mem && mem.members.get(user.uid)) || member || {};
     const admin = m.role === 'admin';
-    const perms = ['reports.view_all', 'reports.create', 'reports.edit_own', 'reports.edit_all', 'reports.share', 'equipment.manage', 'sites.manage', ...(admin ? ['reports.approve', 'reports.delete', 'templates.manage', 'settings.manage', 'activity.view', ...(OPEN ? [] : ['members.manage'])] : [])];
+    const approve = OPEN ? !!C.sup : admin; // open website: only supervisors approve
+    const perms = ['reports.view_all', 'reports.create', 'reports.edit_own', 'reports.edit_all', 'reports.share', 'equipment.manage', 'sites.manage', ...(approve ? ['reports.approve'] : []), ...(OPEN && C.sup ? ['supervisor'] : []), ...(admin ? ['reports.delete', 'templates.manage', 'settings.manage', 'activity.view', ...(OPEN ? [] : ['members.manage'])] : [])];
     return { id: user.uid, name: m.name || user.email, email: user.email, phone: m.phone || '', job_title: m.job_title || '', role: admin ? 'admin' : 'technician', status: 'active', created_at: m.created_at, perms };
   },
   uid: () => Date.now() * 1000 + Math.floor(Math.random() * 1000),

@@ -187,7 +187,7 @@ DF.route('/report/:id', async ({ id }) => {
 
 function renderEditor() {
   const r = Ed.rep; const CL = r.type === 'checklist';
-  $('#page').innerHTML = `<div class="ed-bar" id="edbar"></div>
+  $('#page').innerHTML = `<div class="ed-bar" id="edbar"></div>${DF.reviewBanner ? DF.reviewBanner(r) : ''}
     ${CL ? `<div class="alert info cl-note">${ic('tpl')}<div><b>Site checklist – ${esc(r.site_name || '')}</b><div class="small">This is the site's equipment list only – no results are entered here. Add, change or remove equipment here. To inspect, tap “Start this month's report” and tick OK / not OK in the report.</div><div class="xs" style="margin-top:6px"><span>Made by</span> <b class="no-tr">${esc(r.header.made_by || r.created_by_name || '')}</b>${r.header.made_by ? ` · <span>received by</span> <b class="no-tr">${esc(r.created_by_name || '')}</b>` : ''}${r.updated_by_name && r.updated_by_name !== r.created_by_name ? ` · <span>last change by</span> <b class="no-tr">${esc(r.updated_by_name)}</b>` : ''}${!window.DF_LOCAL || window.DF_CLOUD ? ' · <span>shared with your whole team</span>' : ''}</div>
       <div class="row" style="margin-top:10px"><button class="btn primary lg" id="startBtn2">${ic('copy')} <span>Start this month's report</span></button><button class="btn lg" id="shareCl">${ic('share')} <span>Share checklist</span></button><button class="btn lg" id="impBtn2">${ic('upload')} <span>Import old report (PDF)</span></button></div></div></div>` : ''}
     <div class="card sec-card" id="genCard"></div>

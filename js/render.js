@@ -121,7 +121,7 @@ DF.route('/report/:id/view', async ({ id, params }) => {
     <button class="btn sm" id="vPdf">${ic('pdf')}<span class="hide-m">PDF</span></button><button class="btn sm" id="vPrint">${ic('print')}<span class="hide-m">Print</span></button>
     ${rep.can.share ? `<button class="btn sm" id="vShare">${ic('share')}<span class="hide-m">Share</span></button>${window.DF_LOCAL ? '' : `<button class="btn sm" id="vFwd">${ic('send')}<span class="hide-m">Forward</span></button>`}` : ''}
     ${rep.status === 'submitted' && rep.can.approve ? `<button class="btn sm ok" id="vAp">${ic('check')} Approve</button>` : ''}<button class="btn sm" id="vHist">${ic('hist')}</button></div>
-    <div class="rpt-bg" style="margin:0 -20px">${R.html(rep, S.company, DF.attUrl)}</div>`;
+    ${DF.reviewBanner ? `<div class="no-print" style="padding-top:12px">${DF.reviewBanner(rep)}</div>` : ''}<div class="rpt-bg" style="margin:0 -20px">${R.html(rep, S.company, DF.attUrl)}</div>`;
   setPageOrientation(rep);
   $('#vPdf').onclick = () => R.downloadPdf(rep.id, rep);
   $('#vPrint').onclick = () => DF.native() || window.DF_ART ? R.downloadPdf(rep.id, rep) : window.print();

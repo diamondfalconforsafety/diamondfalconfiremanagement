@@ -7,7 +7,7 @@
 if (!window.DF_LOCAL) return;
 const DF = window.DF;
 const STORES = ['kv', 'clients', 'sites', 'equipment', 'templates', 'reports', 'history', 'attachments', 'activity', 'blobs'];
-const mem = {}; [...STORES, 'members', 'presence'].forEach(s => { mem[s] = new Map(); });
+const mem = {}; [...STORES, 'members', 'presence', 'notices'].forEach(s => { mem[s] = new Map(); });
 const CLOUD = !!window.DF_CLOUD; // Google Firebase: shared by the whole team
 let idb = null;
 const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -125,7 +125,7 @@ DF.Local = {
     if (M(/^\/api\/reports\/(\d+)\/history\/(\d+)$/)) { const r = await this.getReport(+m[1]); const h = CLOUD ? await DF.Cloud.historyDoc(+m[2]) : mem.history.get(+m[2]); return { ...r, header: clone(h.snapshot.header), sections: clone(h.snapshot.sections), status: h.snapshot.status, version: h.version, historical: true }; }
     if (M(/^\/api\/reports\/(\d+)\/attachments$/)) return this.addPhotos(+m[1], body);
     if (M(/^\/api\/reports\/(\d+)\/(submit|approve|return)$/)) return this.setStatus(+m[1], m[2], body || {});
-    if (M(/^\/api\/reports\/(\d+)$/)) { const id = +m[1]; if (method === 'GET') return this.getReport(id); if (method === 'PUT') return this.updateReport(id, body); if (method === 'DELETE') { if (CLOUD && !this.me().perms.includes('reports.delete')) err('Only the administrator can delete reports', 403); const r = mem.reports.get(id); await put('reports', { ...r, deleted: 1 }); this.log('delete_report', 'report', id, r.report_no); return { ok: true }; } }
+    if (M(/^\/api\/reports\/(\d+)$/)) { const id = +m[1]; if (method === 'GET') return this.getReport(id); if (method === 'PUT') return this.updateReport(id, body); if (method === 'DELETE') { if (CLOUD && !this.me().perms.includes('reports.delete')) err('Only the administrator can delete reports', 403); const r = mem.reports.get(id); if (r.status === 'approved' && !this.me().perms.includes('reports.approve')) err('An approved report is locked and cannot be deleted'); await put('reports', { ...r, deleted: 1 }); if (CLOUD && window.DF_OPEN && r.status === 'submitted') DF.Cloud.unqueue(id); this.log('delete_report', 'report', id, r.report_no); return { ok: true }; } }
     if (M(/^\/api\/attachments\/(\d+)$/)) { const a = mem.attachments.get(+m[1]); if (!a) err('Not found', 404); if (method === 'PUT') { await put('attachments', { ...a, description: clean(body.description) }); return { ok: true }; } if (method === 'DELETE') { await del('attachments', a.id); await delBlob(a.id); return { ok: true }; } }
     if (p === '/api/dashboard') return this.dashboard(q);
     if (p === '/api/activity') { const s = (q.q || '').toLowerCase(); return all('activity').filter(a => (!s || (a.action + ' ' + (a.details || '')).toLowerCase().includes(s)) && (!q.from || a.created_at.slice(0, 10) >= q.from) && (!q.to || a.created_at.slice(0, 10) <= q.to)).sort((a, b) => b.id - a.id).slice(0, 500); }
@@ -168,6 +168,7 @@ DF.Local = {
   },
   async updateReport(id, b) {
     const r = mem.reports.get(id); if (!r) err('Report not found', 404);
+    if (CLOUD && window.DF_OPEN && r.status === 'approved' && !this.me().perms.includes('reports.approve')) err('This report was approved by the supervisor and is locked', 403);
     if (b.base && Array.isArray(b.sections)) { const mg = window.DFMerge.mergeReport({ header: r.header, sections: r.sections }, b.base, { header: b.header || r.header, sections: b.sections }); b.header = mg.header; b.sections = mg.sections; b.force = true; }
     if (b.base_version && +b.base_version !== r.version && !b.force) { const e = new DF.ApiError('This report was changed in another window. Save anyway to overwrite?', 409, { conflict: true, version: r.version }); throw e; }
     const site = b.site_id ? mem.sites.get(+b.site_id) : mem.sites.get(r.site_id); const a = this.analyse(b.sections);
@@ -193,6 +194,7 @@ DF.Local = {
     const r = mem.reports.get(id); const to = { submit: 'submitted', approve: 'approved', return: 'draft' }[act];
     const n = { ...r, status: to, updated_at: nowSql(), approved_by_name: act === 'approve' ? this.me().name : act === 'return' ? null : r.approved_by_name, approved_at: act === 'approve' ? nowSql() : r.approved_at };
     await put('reports', n); await this.snapshot(n, { submit: 'submitted', approve: 'approved', return: 'returned' }[act], clean(body.note)); this.log(act + '_report', 'report', id, n.report_no);
+    if (CLOUD && window.DF_OPEN) { if (act === 'submit') DF.Cloud.queue(n).catch(e => console.warn('queue', e)); else DF.Cloud.unqueue(id); } // supervisor's Approvals list
     return this.getReport(id);
   },
   async getReport(id) {
@@ -201,7 +203,8 @@ DF.Local = {
     for (const a of atts) a.url = await attUrl(a);
     return { ...clone(r), site_name: s.name, site_address: s.address, site_city: s.city, client_name: (mem.clients.get(r.client_id) || {}).name || null,
       attachments: atts.map(a => ({ ...a })), history: (CLOUD ? await DF.Cloud.history(id).catch(() => []) : all('history')).filter(h => h.report_id === id).sort((a, b) => b.id - a.id).map(({ snapshot, ...h }) => h), shares: [],
-      can: CLOUD ? (() => { const pm = this.me().perms; return { edit: true, approve: pm.includes('reports.approve'), delete: pm.includes('reports.delete'), share: true }; })() : { edit: true, approve: true, delete: true, share: true } };
+      can: CLOUD ? (() => { const pm = this.me().perms; const ap = pm.includes('reports.approve'); const locked = window.DF_OPEN && r.status === 'approved' && !ap; // approved by the supervisor: locked
+        return { edit: !locked, approve: ap, delete: pm.includes('reports.delete') && !locked, share: true }; })() : { edit: true, approve: true, delete: true, share: true } };
   },
   async addPhotos(id, fd) {
     const out = [];

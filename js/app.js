@@ -288,7 +288,8 @@ function shell(active) {
   if (can('settings.manage')) adm.push(['settings', 'Company & System', 'gear', '/admin/settings']);
   if (can('activity.view')) adm.push(['activity', 'Activity Log', 'log', '/admin/activity']);
   if (adm.length) items.push(['sec', 'Admin Panel'], ...adm);
-  $('#nav').innerHTML = items.map(i => i[0] === 'sec' ? `<div class="sec">${i[1]}</div>` : `<a href="#${i[3]}" class="${i[0] === active ? 'on' : ''}">${ic(i[2])}<span>${i[1]}</span>${i[0] === 'users' && S.pendingUsers ? `<span class="cnt">${S.pendingUsers}</span>` : ''}${i[0] === 'inbox' && S.unread ? `<span class="cnt">${S.unread}</span>` : ''}</a>`).join('');
+  if (DF.navExtra) items.push(...DF.navExtra()); // supervisor pages, notifications (open website)
+  $('#nav').innerHTML = items.map(i => i[0] === 'sec' ? `<div class="sec">${i[1]}</div>` : `<a href="#${i[3]}" class="${i[0] === active ? 'on' : ''}">${ic(i[2])}<span>${i[1]}</span>${i[0] === 'users' && S.pendingUsers ? `<span class="cnt">${S.pendingUsers}</span>` : ''}${i[0] === 'inbox' && S.unread ? `<span class="cnt">${S.unread}</span>` : ''}${i[4] ? `<span class="cnt">${i[4]}</span>` : ''}</a>`).join('');
   $('#shell').classList.remove('open');
   const u = $('#unread'); if (u) { u.textContent = S.unread || ''; u.classList.toggle('hidden', !S.unread); }
   renderNet();
@@ -318,6 +319,7 @@ DF.start = async function () {
   if (S.me) { Outbox.flush(); refreshCounts(); }
   render();
   if (S.me && window.DF_OPEN) setTimeout(offerPhoneMove, 1500);
+  if (S.me && DF.afterStart) DF.afterStart();
 };
 async function refreshCounts() {
   if (!S.me) return;
