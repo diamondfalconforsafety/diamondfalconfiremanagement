@@ -763,7 +763,8 @@ function openLogin(why) {
       ${fld('name', 'Your full name', 'text', 'required autocomplete="name"')}${fld('email', 'Email', 'email', 'required autocomplete="username" inputmode="email" dir="ltr"')}
       ${fld('password', 'Password (at least 6 characters)', 'password', 'required minlength="6" autocomplete="new-password" dir="ltr"')}${fld('password2', 'Confirm password', 'password', 'required minlength="6" autocomplete="new-password" dir="ltr"')}
       <button class="btn primary block lg" type="submit">${ic('plus')} Create my account</button></form>
-    <div class="row no-tr" style="justify-content:center;gap:8px;margin-top:14px"><button class="btn sm" type="button" data-lang="en">English</button><button class="btn sm" type="button" data-lang="ar">العربية</button></div>`);
+    <div class="row no-tr" style="justify-content:center;gap:8px;margin-top:14px"><button class="btn sm" type="button" data-lang="en">English</button><button class="btn sm" type="button" data-lang="ar">العربية</button></div>
+    ${DF.native() ? '' : `<a class="btn block" href="download/" style="margin-top:12px">${ic('download')} Download the app (Android / iPhone)</a>`}`);
   $$('[data-lang]').forEach(b => b.onclick = () => { try { localStorage.setItem('dfs_lang', b.dataset.lang); localStorage.setItem('dfs_lang_chosen', '1'); } catch {} location.reload(); });
   const show = up => { $('#liF').classList.toggle('hidden', up); $('#suF').classList.toggle('hidden', !up); $('#tIn').classList.toggle('primary', !up); $('#tUp').classList.toggle('primary', up); };
   $('#tIn').onclick = () => show(false); $('#tUp').onclick = () => show(true);

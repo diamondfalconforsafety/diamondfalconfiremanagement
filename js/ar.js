@@ -301,7 +301,8 @@ const T = {
 "The code has expired – tap “Send a new code”": "انتهت صلاحية الرمز – اضغط «إرسال رمز جديد»",
 "Type your email and password": "اكتب بريدك الإلكتروني وكلمة المرور",
 "Could not sign in – please try again": "تعذر تسجيل الدخول – حاول مرة أخرى",
-"The code service is not reachable – check the internet and try again": "خدمة الرمز غير متاحة – تحقق من الإنترنت وحاول مرة أخرى"
+"The code service is not reachable – check the internet and try again": "خدمة الرمز غير متاحة – تحقق من الإنترنت وحاول مرة أخرى",
+"Download the app (Android / iPhone)": "تحميل التطبيق (أندرويد / آيفون)"
 };
 const P = [
   [/^\. Check the inbox \(and spam\)\. The code works for (\d+) minutes\.$/, m => `. تحقق من البريد الوارد (والرسائل غير المرغوب فيها). الرمز صالح لمدة ${m[1]} دقائق.`],
