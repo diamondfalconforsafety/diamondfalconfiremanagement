@@ -862,7 +862,7 @@ function sectionsFromImport(res, chosen) {
     if (key === 'fire_pumps' && !g.native) { // old reports: pumps per building -> one pump room section each
       const areas = [...new Set(g.rows.map(r => r.area || ''))];
       for (const ar of areas) { const ps = newSection(tpl, areas.length > 1 || ar ? { unit: ar ? `Pump Room – ${ar}` : '' } : {});
-        g.rows.filter(r => (r.area || '') === ar).forEach(r => { const t = r.pump_type || 'Electric Pump'; ps.rows.push(blankRow(ps, { code: pumpNo(ps), pump_type: r.pump_type, name: pumpName(ps, t) })); });
+        g.rows.filter(r => (r.area || '') === ar).forEach(r => { const t = r.pump_type || 'Electric Pump'; ps.rows.push(blankRow(ps, { code: pumpNo(ps), pump_type: r.pump_type || undefined, name: r.title || pumpName(ps, t), cut_in: r.cut_in || undefined, cut_out: r.cut_out || undefined })); });
         out.push(ps); }
       continue;
     }
@@ -899,28 +899,42 @@ DF.shareChecklist = async function (id) {
 DF.importOldReport = function (siteId, opts = {}) {
   const receive = !siteId; // receiving a shared checklist / report: the site may not exist yet in this app
   const site = S.sites.find(x => x.id === siteId) || {};
-  const m = modal({ title: receive ? 'Receive shared checklist' : 'Import old report (PDF)', wide: true, foot: false, body: `<div id="impBody" class="stack">
+  const m = modal({ title: receive ? 'Receive shared checklist' : 'Import old report (PDF or photo)', wide: true, foot: false, body: `<div id="impBody" class="stack">
     ${receive ? `<div class="alert info">Choose the checklist PDF a colleague sent you (or any report PDF made by this app, or an old PPM report). The site and its checklist are made in your app – then you make your own report from it.</div>` : `<div class="alert info">Choose last month's PPM report of ${esc(site.name || '')} (PDF made from Excel / Word). The app reads the extinguishers, hose cabinets, pumps, fire alarm, FM-200 and other systems with their numbers and locations, and builds the site checklist. Old ✓ / ✗ results are not copied.</div>`}
-    <label class="btn primary lg block">${ic('upload')} <span>Choose PDF report</span><input type="file" id="impFile" accept="application/pdf,.pdf" hidden></label></div>` });
+    <label class="btn primary lg block">${ic('upload')} <span>Choose PDF report</span><input type="file" id="impFile" accept="application/pdf,.pdf" hidden></label>
+    <label class="btn lg block">${ic('cam')} <span>Photo or screenshot of a report</span><input type="file" id="impImg" accept="image/*" hidden></label>
+    <div class="xs muted">PDF works without internet. A photo needs internet the first time (text recognition); take it straight, sharp and in good light.</div></div>` });
   const body = $('#impBody', m.el);
+  $('#impImg', m.el).onchange = e => $('#impFile', m.el).onchange(e);
   $('#impFile', m.el).onchange = async e => {
-    const f = e.target.files[0]; if (!f) return;
+    const f = e.target.files[0]; if (!f) return; const isImg = /^image\//.test(f.type || '') || /\.(jpe?g|png|webp|heic|bmp)$/i.test(f.name || '');
     body.innerHTML = `<div class="center stack" style="padding:20px"><div class="spin" style="margin:auto"></div><div id="impProg">Reading the report…</div></div>`;
     let res;
     try {
-      await DF.loadScript('vendor/pdf.min.js'); window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
       await DF.loadScript('js/import-old.js');
-      const pages = await DFImport.readPdf(f, (p, n) => { const el = $('#impProg', m.el); if (el) el.textContent = `Reading page ${p} of ${n}…`; });
+      let pages;
+      if (isImg) { // photo / screenshot: text recognition (Tesseract), loaded only now
+        try { await DF.loadScript((window.DF_OCR_BASE || 'vendor/ocr/') + 'tesseract.min.js'); } catch (x) { throw new Error(navigator.onLine ? 'Text recognition could not be loaded. Please try again.' : 'Reading a photo needs internet (the first time). Connect to the internet, or use the PDF of the report.'); }
+        if (!window.DF_OCR_BASE) window.DF_OCR_BASE = new URL('vendor/ocr/', document.baseURI).href;
+        const pr = $('#impProg', m.el); if (pr) pr.textContent = 'Reading the text in the photo… (about 10–30 seconds)';
+        pages = await DFImport.readImage(f, pc => { const el = $('#impProg', m.el); if (el) el.textContent = `Reading the text in the photo… ${pc}%`; });
+      } else {
+        await DF.loadScript('vendor/pdf.min.js'); window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
+        pages = await DFImport.readPdf(f, (p, n) => { const el = $('#impProg', m.el); if (el) el.textContent = `Reading page ${p} of ${n}…`; });
+      }
       res = DFImport.analyse(pages, { embedded: pages.embedded, templates: S.templates });
     } catch (err) { console.error(err); body.innerHTML = `<div class="alert err">${esc(err.message || 'Could not read this file')}</div><button class="btn lg block" id="impAgain">${ic('upload')} <span>Choose another file</span></button>`; $('#impAgain', m.el).onclick = () => { m.close(); DF.importOldReport(siteId, opts); }; return; }
-    if (!res.groups.length) { body.innerHTML = `<div class="alert warn">No inspection tables were found in this PDF. Please use one of your PPM reports (extinguisher, hose reel, fire alarm, pump… pages).</div>`; return; }
+    if (!res.groups.length) { body.innerHTML = `<div class="alert warn">No inspection tables were found in this ${isImg ? 'photo' : 'PDF'}. Please use one of your PPM reports (extinguisher, hose reel, fire alarm, pump… pages)${isImg ? ', or take the photo again straight and sharp' : ''}.</div><button class="btn lg block" id="impAgain">${ic('upload')} <span>Choose another file</span></button>`; $('#impAgain', m.el).onclick = () => { m.close(); DF.importOldReport(siteId, opts); }; return; }
     const sample = g => g.rows.slice(0, 4).map(r => esc([r.ref || (g.native ? r.code : ''), r.pump_type ? (r.name || r.pump_type) : r.location, r.type && g.key !== 'fire_pumps' ? r.type : '', r.capacity].filter(Boolean).join(' · '))).join('<br>');
     body.innerHTML = `${res.exact ? `<div class="alert ok">${ic('check')} <span>This PDF was made by this app – the equipment list is copied exactly.</span></div>` : res.app ? `<div class="alert info"><span>PDF made by this app (older version) – the equipment list was read from the pages. Please check it.</span></div>` : ''}<div class="small muted">Found in <b class="no-tr">${esc(f.name)}</b>${res.project ? ` – <span class="no-tr">${esc(res.project)}</span>` : ''}. Untick what you do not want.</div>
       <div class="stack imp-list">${res.groups.map((g, i) => `<label class="imp-g"><input type="checkbox" data-g="${i}" checked><div class="grow"><b>${esc(g.label)}</b>${g.unit ? ` <span class="badge no-tr">${esc(g.unit)}</span>` : ''}
         <div class="small">${g.rows.length ? `<b>${g.rows.length}</b> <span>${g.key === 'fire_pumps' ? 'pumps' : 'items'}</span>` : '<span>Checklist (NFPA items)</span>'} · ${g.pages.length ? `<span class="muted">page ${g.pages.join(', ')}</span>` : ''}</div>
         ${g.generic ? '<div class="xs" style="color:var(--warn,#b45309)">The old report does not name the pumps – electric, jockey and diesel pumps are added. Delete what is not on site.</div>' : ''}
         ${g.rows.length ? `<div class="xs muted no-tr imp-sample">${sample(g)}${g.rows.length > 4 ? '<br>…' : ''}</div>` : ''}</div></label>`).join('')}</div>
-      ${res.skipped.length ? `<div class="xs muted">Pages not used: ${res.skipped.map(x => x.page).join(', ')}</div>` : ''}
+      ${res.summary ? `<div class="alert info"><span>This is a summary report (quantities, not one line per device). The extinguishers and hose cabinets are made from the quantities – their locations are empty: fill them during the first visit, they are kept for the next months.</span></div>` : ''}
+      ${isImg ? `<div class="alert warn"><span>Read from a photo – please check the names and numbers.</span></div>` : ''}
+      ${res.skipped.length ? (res.summary ? `<div class="xs" style="color:var(--warn,#b45309)"><span>Not added (no checklist for this system yet – add it by hand if needed):</span> <span class="no-tr">${res.skipped.map(x => esc(x.title)).join(' · ')}</span></div>` : `<div class="xs muted">Pages not used: ${res.skipped.map(x => x.page).join(', ')}</div>`) : ''}
+      ${res.notes && res.notes.length ? `<details class="xs"><summary><span>Observations in the old report</span> (${res.notes.length})</summary><div class="no-tr" style="margin-top:6px">${res.notes.map(n => `<div style="margin-bottom:5px"><b>${esc(n.system)}</b>: ${esc(n.observation || '')}${n.recommendation ? ` – <i>${esc(n.recommendation)}</i>` : ''}</div>`).join('')}</div></details>` : ''}
       ${receive ? `<div class="grid g2"><div class="field"><label class="f">Client / Company</label><input class="inp" id="impClient" value="${esc(res.client || '')}"></div><div class="field"><label class="f">Site Name *</label><input class="inp" id="impSite" value="${esc(res.project || '')}"></div></div>${res.madeBy ? `<div class="xs muted"><span>Checklist made by</span> <b class="no-tr">${esc(res.madeBy)}</b></div>` : ''}<div class="xs muted" id="impSiteNote"></div>` : ''}
       ${opts.hasChecklist ? `<div class="seg" id="impMode"><button type="button" class="on" data-v="replace">Replace the checklist</button><button type="button" data-v="add">Add to the checklist</button></div>` : ''}
       <button class="btn primary lg block" id="impGo">${ic('check')} <span>Make the site checklist</span></button>
@@ -948,7 +962,7 @@ DF.importOldReport = function (siteId, opts = {}) {
         const header = { ...cl.header };
         if (!header.engineer && res.engineer && !/incharge/i.test(res.engineer)) header.engineer = res.engineer;
         if (receive && res.madeBy && res.madeBy !== (S.me || {}).name) header.made_by = res.madeBy; // keep who made the checklist
-        if (!header.client_name && res.client) header.client_name = res.client; if (!header.site_location && res.address) header.site_location = res.address;
+        if (!header.client_name && res.client) header.client_name = res.client; if (!header.site_location && (res.address || res.location)) header.site_location = res.address || res.location;
         if (!header.technician1 && res.tech1) header.technician1 = res.tech1; if (!header.technician2 && res.tech2) header.technician2 = res.tech2;
         const sections = mode === 'add' ? [...(cl.sections || []), ...secs] : secs;
         await api('PUT', '/api/reports/' + cl.id, { header, sections, site_id: siteId, force: true });

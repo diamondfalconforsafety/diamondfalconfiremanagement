@@ -27,6 +27,17 @@ const SYSTEMS = [
 const LABELS = { fire_extinguisher: 'Fire extinguishers', clean_agent_ext: 'Clean agent extinguishers', hose_reel: 'Fire hose reels / cabinets', clean_agent: 'Fire suppression systems (FM-200 / Fire-Pro / Wet chemical)',
   emergency_light: 'Emergency lights', detectors: 'Detectors', fire_alarm: 'Fire alarm', fire_pumps: 'Fire pumps', stairwell: 'Stairwell pressurization', sprinkler: 'Sprinkler system', hydrant: 'Fire hydrants' };
 
+// pieces printed right next to each other on one line are one text ("AL NAKHEEL Building" "–" "F1" → one location)
+function joinTight(items) {
+  const its = items.filter(i => norm(i.s)).map(i => ({ ...i })).sort((a, b) => (a.y + a.h / 2) - (b.y + b.h / 2) || a.x - b.x);
+  const out = [];
+  for (const it of its) {
+    const cy = it.y + it.h / 2;
+    const prev = out.find(o => !isMark(o.s) && !isMark(it.s) && Math.abs((o.y + o.h / 2) - cy) < Math.max(1.5, Math.min(o.h, it.h) * 0.25) && it.x - (o.x + o.w) > -0.5 && it.x - (o.x + o.w) < 4.2 && Math.abs(o.h - it.h) < Math.max(o.h, it.h) * 0.35);
+    if (prev) { const gap = it.x - (prev.x + prev.w); prev.s = prev.s + (gap > 0.8 ? ' ' : '') + it.s; prev.w = it.x + it.w - prev.x; } else out.push(it);
+  }
+  return out;
+}
 // ---------------------------------------------------------------- page → lines
 function toLines(items) {
   const its = items.filter(i => norm(i.s)).map(i => ({ ...i, s: norm(i.s), cx: i.x + i.w / 2, cy: i.y + i.h / 2 })).sort((a, b) => a.cy - b.cy || a.x - b.x);
@@ -36,7 +47,9 @@ function toLines(items) {
   lines.forEach(l => { l.items.sort((a, b) => a.x - b.x); l.text = l.items.reduce((t, it, i) => t + (i ? (it.x - (l.items[i - 1].x + l.items[i - 1].w) > 6 ? '  ' : ' ') : '') + it.s, ''); });
   return { its, lines };
 }
-const valAfter = (text, re) => { const m = text.match(re); return m ? norm(m[1].split(/\s{2,}/)[0]).replace(/[,:]$/, '') : ''; };
+// value after a label – but an empty field is not filled with the next label ("Project Name:" followed by "Engineer:")
+const LABEL_RE = /^(engineer|technician|site\s*location|project|inspection|date|monthly|quarterly|semi|annual|dept|area|client|location|sr\.?\s*no|description|signature)\b/i;
+const valAfter = (text, re) => { const m = text.match(re); const v = m ? norm(m[1].split(/\s{2,}/)[0]).replace(/[,:]$/, '') : ''; return LABEL_RE.test(v) ? '' : v; };
 
 function pageInfo(page) {
   const { its, lines } = toLines(page.items);
@@ -44,10 +57,12 @@ function pageInfo(page) {
   const titleLines = (iSite > 0 ? lines.slice(0, iSite) : lines.slice(0, 1)).map(l => l.text).filter(t => norm(t).length > 2);
   const title = norm(titleLines.join(' '));
   const head = lines.slice(Math.max(0, iSite), Math.max(0, iSite) + 8).map(l => l.text).join('\n');
-  const sys = SYSTEMS.find(s => s.re.test(title)) || null;
-  return { its, lines, title, sys,
+  let sys = SYSTEMS.find(s => s.re.test(title)) || null;
+  const pageText = lines.map(l => l.text).join('\n');
+  if (sys && sys.key === 'clean_agent_ext' && /abort|actuator|battery\s*voltage|detector\s*operation/i.test(pageText)) sys = SYSTEMS.find(s => s.key === 'clean_agent');
+  return { its, lines, title, sys, text: pageText,
     project: valAfter(head, /project\s*name\s*:?\s*(.+)/i), location: valAfter(head, /site\s*location\s*:?\s*(.+)/i),
-    area: valAfter(head, /dept\.?\s*\/?\s*area\s*:?\s*(.+)/i), engineer: valAfter(head, /engineer\s*:?\s*(.+)/i),
+    area: valAfter(head, /dept\.?\s*\/?\s*area\s*:?\s*(.+)/i), engineer: valAfter(head, /engineer(?:'?s)?(?:\s*name)?\s*:?\s*(.+)/i),
     tech1: valAfter(head, /technician\s*-?\s*1\s*:?\s*(.+)/i), tech2: valAfter(head, /technician\s*-?\s*2\s*:?\s*(.+)/i) };
 }
 
@@ -85,7 +100,13 @@ function parseTable(info) {
   const yTop = lines[iData].cy - 40, yBot = Math.min(yStop, anchors[anchors.length - 1].y + 40);
   const srRight = Math.max(...anchors.map(a => a.x)) + 2;
   const fieldOf = h => { for (const [f, re] of FIELD_RE) if (re.test(h.s)) return f; return null; };
-  const cols = header.map(h => ({ cx: h.cx, f: fieldOf(h), s: h.s }));
+  const cols = [];
+  header.forEach((h, k) => {
+    if (/^(location|area)\s*\/\s*(level|floor)$/i.test(norm(h.s))) { // one heading over two sub-columns: location (left) and level (right)
+      const nextX = Math.min(...header.filter(o => o.x > h.x + h.w).map(o => o.x).concat([h.x + h.w + 80]));
+      cols.push({ cx: h.x + Math.min(18, h.w / 3), f: 'location', s: h.s }, { cx: (h.x + h.w + nextX) / 2, f: 'level', s: h.s });
+    } else cols.push({ cx: h.cx, f: fieldOf(h), s: h.s });
+  });
   // every text piece in the table → nearest column (by header position) and to a row
   const hdr = new Set(header); const body = its.filter(it => !hdr.has(it) && it.cy > yTop && it.cy < yBot && it.x >= srRight - 1 && !isAnchor(it) && !isMark(it.s));
   const rows = anchors.map(a => ({ n: a.n, y: a.y, cells: {} }));
@@ -111,6 +132,9 @@ function parseTable(info) {
     // equipment numbers (FHR-01, FHC-1…) may sit in any column
     for (const k of ['level', 'location', 'type']) { const parts = o[k].replace(/\b(FHR|FHC|LV|HR|FE|EL|CA)\s*-\s*(\d)/gi, '$1-$2').split(' '); const ci = parts.findIndex(p => CODE_RE.test(p)); if (ci >= 0 && !o.ref) { o.ref = parts[ci].toUpperCase().replace(/\s+/g, ''); parts.splice(ci, 1); o[k] = parts.join(' '); } }
     const lv = o.level; if (lv && !o.ref && CODE_RE.test(lv.replace(/\s/g, ''))) { o.ref = lv; o.level = ''; }
+    { const m = o.level.match(/^(st|nd|rd|th)\b\s*(.*)$/i), n = o.location.match(/^(.*?)\s*(\d{1,3})$/);
+      if (m && n) { o.location = n[1]; o.level = n[2] + m[1].toLowerCase() + (m[2] ? ' ' + m[2] : ''); }
+      const m2 = o.location.match(/^(.*\d)\s+(st|nd|rd|th)\b\s*(.*)$/i); if (m2) o.location = norm(m2[1] + m2[2].toLowerCase() + ' ' + m2[3]); }
     o.capacity = o.capacity.replace(/(\d)\s*(kg|lb|ltr|l)\b/i, '$1 $2').replace(/\bkg\b/i, 'kg');
     return o;
   }).filter(o => o && (o.location || o.ref));
@@ -193,11 +217,140 @@ function analyseApp(infos, templates) {
   return out;
 }
 
+
+// ---------------------------------------------------------------- summary reports: System | Description | Observations | Recommendations
+// (one row per system, quantities instead of one row per device – e.g. "POWDER 6KG - 250 Pcs", "FHC 64 Pcs")
+const SUM_HEAD = { system: /^systems?$/i, desc: /^description$/i, obs: /^observations?$/i, rec: /^recommendations?$/i };
+function summaryHead(info) {
+  for (const l of info.lines) { const h = {}; l.items.forEach(it => { for (const [k, re] of Object.entries(SUM_HEAD)) if (re.test(norm(it.s))) h[k] = it; });
+    if (h.system && h.desc && (h.obs || h.rec)) return { y: l.cy, cols: Object.entries(h).map(([k, it]) => ({ k, cx: it.cx })) }; }
+  return null;
+}
+const isSummary = infos => infos.some(summaryHead);
+const QTY_MAX = 1000; // one checklist must stay well below the cloud's 1 MB limit per record
+const qtyRows = (n, mk) => { const out = []; for (let i = 0; i < Math.min(n, QTY_MAX); i++) out.push(mk(i)); return out; };
+const EXT_RE = /(dry\s*chemical\s*powder|dry\s*powder|powder|dcpa|dcp|abc|foam|afff|co2|co\s*2|water|wet\s*chemical|clean\s*agent|fm\s*-?\s*200|novec)\s*-?\s*(\d+(?:\.\d+)?)\s*(kgs?|ltrs?|lt|l|lbs?)\b\s*[-–:x×=]?\s*(\d{1,4})\s*(?:pcs|nos|no\.?|units?|qty)\b/gi;
+function analyseSummary(infos) {
+  const out = { project: '', client: '', location: '', area: '', engineer: '', tech1: '', tech2: '', date: '', groups: [], skipped: [], notes: [], summary: true };
+  const all = infos.map(i => i.lines.map(l => l.text).join('\n')).join('\n');
+  out.client = valAfter(all, /\bclient\s*(?:name)?\s*:?\s*(?!representative)(.+)/i); out.location = valAfter(all, /\blocation\s*:?\s*(.+)/i);
+  out.area = valAfter(all, /\barea\s*:?\s*(.+)/i); out.date = valAfter(all, /\bdate\s*:?\s*(.+)/i);
+  out.engineer = valAfter(all, /\b(?:inspector|engineer)(?:\s*name)?\s*:?\s*(.+)/i);
+  out.project = out.client || out.area;
+  let head = null; const rows = [];
+  infos.forEach((info, pi) => {
+    const h = summaryHead(info); if (h) head = h; if (!head) return;
+    const yTop = h ? h.y + 4 : -1;
+    const stop = info.lines.find(l => l.cy > yTop && /inspector\s*name|client\s*representative|^signature|prepared\s*by/i.test(l.text));
+    const yEnd = stop ? stop.cy - 2 : 1e9;
+    const its = info.its.filter(it => it.cy > yTop && it.cy < yEnd && !(pi === 0 && it.cy < yTop));
+    // each piece → nearest column; each column → cells (text blocks separated by a clear gap); cells are vertically centred in their row
+    const byCol = {}; its.forEach(it => { let best = null, d = 1e9; head.cols.forEach(c => { const dd = Math.abs(c.cx - it.cx); if (dd < d) { d = dd; best = c; } }); (byCol[best.k] = byCol[best.k] || []).push(it); });
+    const blocks = k => { const a = (byCol[k] || []).sort((p, q) => p.cy - q.cy || p.x - q.x); const out = []; let cur = null;
+      for (const it of a) { if (cur && it.cy - cur.last < Math.max(17, it.h * 1.9)) { cur.items.push(it); cur.last = it.cy; } else { cur = { items: [it], last: it.cy }; out.push(cur); } }
+      return out.map(b => { const top = Math.min(...b.items.map(i => i.y)), bot = Math.max(...b.items.map(i => i.y + i.h));
+        const lines = []; b.items.forEach(it => { const l = lines.find(L => Math.abs(L.cy - it.cy) < 3); if (l) l.items.push(it); else lines.push({ cy: it.cy, items: [it] }); });
+        return { c: (top + bot) / 2, top, bot, text: norm(lines.sort((x, y) => x.cy - y.cy).map(l => l.items.sort((x, y) => x.x - y.x).map(i => i.s).join(' ')).join(' ')) }; }); };
+    // with the table's border lines: every piece of text belongs to the row between the two lines around it
+    const xs = head.cols.map(c => c.cx); const xL = Math.min(...xs) - 20, xR = Math.max(...xs) + 20;
+    const rl = (info.rules || []).filter(r => r.x0 < xL + 40 && r.x1 > xR - 40 && r.y > yTop - 6 && r.y < yEnd + 30).map(r => r.y).sort((a, b) => a - b);
+    if (rl.length >= 2) {
+      const band = it => { let k = 0; while (k < rl.length && rl[k] < it.cy) k++; return k; };
+      const rowsH = {}; Object.entries(byCol).forEach(([k, a]) => a.forEach(it => { const b = band(it); ((rowsH[b] = rowsH[b] || {})[k] = rowsH[b][k] || []).push(it); }));
+      const txt = a => norm((a || []).sort((x, y) => (Math.abs(x.cy - y.cy) < 3 ? x.x - y.x : x.cy - y.cy)).map(i => i.s).join(' '));
+      Object.keys(rowsH).map(Number).sort((a, b) => a - b).forEach(b => { const c = rowsH[b]; if (!c.system) return; rows.push({ page: pi + 1, system: txt(c.system), desc: txt(c.desc), obs: txt(c.obs), rec: txt(c.rec) }); });
+      return;
+    }
+    const sys = blocks('system'); if (!sys.length) return;
+    const rws = sys.map(b => ({ page: pi + 1, system: b.text, c: b.c, top: b.top, bot: b.bot, desc: [], obs: [], rec: [] }));
+    const cuts = rws.slice(1).map((r, k) => (rws[k].bot + r.top) / 2); // borders between systems
+    for (const k of ['desc', 'obs', 'rec']) {
+      // a block of text that spans two systems (rows packed tightly) is split at the border between them
+      const parts = []; blocks(k).forEach(b => { const inside = rws.filter(r => r.c >= b.top - 2 && r.c <= b.bot + 2);
+        if (inside.length < 2) { parts.push(b); return; }
+        const cs = cuts.filter(c => c > b.top && c < b.bot); let lo = -1e9;
+        [...cs, 1e9].forEach(hi => { const its2 = (byCol[k] || []).filter(it => it.cy >= Math.max(lo, b.top - 1) && it.cy < hi && it.cy <= b.bot + 1); lo = hi;
+          if (its2.length) { const top = Math.min(...its2.map(i => i.y)), bot = Math.max(...its2.map(i => i.y + i.h)); parts.push({ c: (top + bot) / 2, top, bot, text: norm(its2.sort((x, y) => (Math.abs(x.cy - y.cy) < 3 ? x.x - y.x : x.cy - y.cy)).map(i => i.s).join(' ')) }); } }); });
+      parts.forEach(b => { let best = rws[0], d = 1e9; rws.forEach(r => { const dd = Math.abs(r.c - b.c); if (dd < d) { d = dd; best = r; } }); best[k].push(b.text); });
+    }
+    rws.forEach(r => rows.push({ ...r, desc: r.desc.join(' '), obs: r.obs.join(' '), rec: r.rec.join(' ') }));
+  });
+  const group = (key, unit) => { let g = out.groups.find(x => x.key === key && (x.unit || '') === (unit || '')); if (!g) out.groups.push(g = { key, unit: unit || '', label: LABELS[key] || key, rows: [], pages: [], kind: '' }); return g; };
+  const addPage = (g, p) => { if (!g.pages.includes(p)) g.pages.push(p); };
+  const qtyOf = t => { const m = t.match(/(\d{1,4})\s*(?:pcs|nos|no\.?|units?|qty)\b/i) || t.match(/\b(?:total|qty|quantity)\s*:?\s*(\d{1,4})/i); return m ? +m[1] : 0; };
+  for (const r of rows) {
+    const S = r.system, all = `${r.system} ${r.desc}`, low = all.toLowerCase();
+    if (r.obs || r.rec) out.notes.push({ system: S, observation: r.obs, recommendation: r.rec });
+    if (/extinguisher/i.test(S)) {
+      const g = group('fire_extinguisher'); addPage(g, r.page); let n = 0; let m; EXT_RE.lastIndex = 0;
+      while ((m = EXT_RE.exec(r.desc))) { const q = +m[4]; n += q; const unit = /^l/i.test(m[3]) ? 'L' : /^lb/i.test(m[3]) ? 'LB' : 'KG'; g.rows.push(...qtyRows(q, () => ({ location: '', type: m[1], capacity: `${m[2]} ${unit}`, level: '' }))); }
+      const total = (r.desc.match(/total\s*:?\s*(\d{1,4})/i) || [])[1];
+      if (!n && total) g.rows.push(...qtyRows(+total, () => ({ location: '', type: '', capacity: '' })));
+      continue;
+    }
+    if (/hose|fhc|landing\s*valve|hose\s*cabinet/i.test(all) && !/foam/i.test(S)) {
+      const g = group('hose_reel'); addPage(g, r.page); const q = qtyOf(r.desc) || qtyOf(S); const pad = q > 99 ? 3 : 2; const pre = (r.desc.match(/\b(FHC|FHR|LV|HR)\b/i) || [, 'FHC'])[1].toUpperCase();
+      const start = g.rows.length; g.rows.push(...qtyRows(q || 1, i => ({ location: '', ref: `${pre}-${String(start + i + 1).padStart(pad, '0')}` }))); continue;
+    }
+    if (/pump/i.test(S)) {
+      const g = group('fire_pumps'); addPage(g, r.page); const t = `${S} ${r.desc} ${r.obs} ${r.rec}`.toLowerCase();
+      const type = /jockey/.test(t) ? 'Jockey Pump' : /diesel|desiel/.test(t) ? 'Diesel Pump' : /electric/.test(t) ? 'Electric Pump' : '';
+      const gpm = (r.desc.match(/(\d{2,5})\s*gpm/i) || [])[1], bar = (r.desc.match(/(\d{1,3}(?:\.\d+)?)\s*bar/i) || [])[1], psi = (r.desc.match(/(\d{2,3})\s*psi/i) || [])[1];
+      const rating = [gpm && `${gpm} GPM`, bar && `${bar} bar`, psi && `${psi} psi`].filter(Boolean).join(', ');
+      { const t2 = norm(S.replace(/\s+/g, ' ')) + (rating ? ` (${rating})` : ''); g.rows.push({ pump_type: type, title: t2, name: t2, area: '' }); } continue;
+    }
+    if (/fm\s*-?\s*200|co\s*2\s*system|co2|novec|suppression|fire\s*-?\s*pro|aerosol|wet\s*chemical|kitchen\s*hood|inergen/i.test(S)) {
+      const g = group('clean_agent'); addPage(g, r.page);
+      const type = /co\s*2/i.test(S) ? 'CO2' : /novec/i.test(S) ? 'Novec 1230' : /fire\s*-?\s*pro|aerosol/i.test(S) ? 'Fire-Pro (Aerosol)' : /wet|kitchen/i.test(S) ? 'Wet Chemical (Ansul R-102)' : /inergen/i.test(S) ? 'Inergen' : 'FM-200';
+      const place = norm(S.replace(/fm\s*-?\s*200|co\s*2|novec(\s*1230)?|suppression|fire\s*-?\s*pro|aerosol|wet\s*chemical|inergen|\bsystems?\b/gi, ' ').replace(/^[\s\-–,]+|[\s\-–,]+$/g, ''));
+      g.rows.push({ location: place || S, type, level: norm(r.desc.replace(/\s*,\s*/g, ', ')) }); continue;
+    }
+    if (/fire\s*alarm/i.test(S)) { const g = group('fire_alarm', norm((r.desc || S.replace(/fire\s*alarm|system/gi, '')).replace(/^[\s\-–]+/, ''))); addPage(g, r.page); continue; }
+    if (/emergency\s*light|exit\s*sign/i.test(all)) { const g = group('emergency_light'); addPage(g, r.page); g.rows.push(...qtyRows(qtyOf(r.desc) || 1, () => ({ location: '' }))); continue; }
+    if (/sprinkler/i.test(S)) { addPage(group('sprinkler'), r.page); continue; }
+    if (/hydrant/i.test(S)) { addPage(group('hydrant'), r.page); continue; }
+    if (/stair/i.test(S)) { addPage(group('stairwell'), r.page); continue; }
+    out.skipped.push({ page: r.page, title: norm(`${S}${r.desc ? ' – ' + r.desc : ''}`) });
+  }
+  out.groups = out.groups.filter(g => g.pages.length);
+  if (rows.some(r => (r.desc.match(/(\d{4,})\s*(?:pcs|nos)/i) || [])[1] > QTY_MAX)) out.skipped.push({ page: 0, title: `More than ${QTY_MAX} items on one line – only the first ${QTY_MAX} were added` });
+  return out;
+}
+
+// ---------------------------------------------------------------- pump pages: pressures and pump tables
+function pumpExtras(info) {
+  const t = info.text || '';
+  const num = re => { const m = t.match(re); return m ? `${m[1]} ${(m[2] || 'psi').toLowerCase()}` : ''; };
+  const cut_in = num(/cut[\s-]*in\s*:?\s*(\d+(?:\.\d+)?)\s*(psi|bar)?/i), cut_out = num(/cut[\s-]*(?:off|out)\s*:?\s*(\d+(?:\.\d+)?)\s*(psi|bar)?/i);
+  // a table of pumps ("PUMP DESCRIPTION" | pressure | capacity …): one row per pump
+  const pumps = [];
+  if (/pump\s*description/i.test(t)) {
+    const iH = info.lines.findIndex(l => /pump\s*description/i.test(l.text));
+    for (const l of info.lines.slice(iH + 1)) {
+      if (/engine|battery|coolant|signature|staff|remark/i.test(l.text)) { if (pumps.length) break; continue; }
+      let m = l.text.match(/^(?:\d{1,2}\s+)?((?:[A-Za-z][A-Za-z.\-]*\s+){0,3}?pump)\b/i);
+      if (!m && /\d{2,5}\s*gpm/i.test(l.text)) { const w = (l.text.match(/^(?:\d{1,2}\s+)?([A-Za-z]{3,})/) || [])[1] || ''; // name wrapped onto two lines ("Desiel" / "Pump")
+        const t = /^(desi|dies)/i.test(w) ? 'Diesel' : /^elec/i.test(w) ? 'Electric' : /^jock/i.test(w) ? 'Jockey' : /^(main|stand|boost|fire)/i.test(w) ? w : '';
+        if (t) m = [0, t + ' Pump']; }
+      if (!m) continue;
+      const name = norm(m[1].replace(/\b(desi|dies)[a-z]*\b/i, 'Diesel').replace(/\belec[a-z]*\b/i, 'Electric').replace(/\bjock[a-z]*\b/i, 'Jockey').replace(/\.+/g, ' ')).replace(/\b\w/g, c => c.toUpperCase());
+      const cap = (l.text.match(/(\d{2,5})\s*gpm/i) || [])[1]; const pr = (l.text.match(/\b(\d{2,3})\s+\d{2,5}\s*gpm/i) || [])[1];
+      const type = /jockey/i.test(name) ? 'Jockey Pump' : /diesel/i.test(name) ? 'Diesel Pump' : /electric/i.test(name) ? 'Electric Pump' : '';
+      pumps.push({ pump_type: type, title: name + (cap ? ` – ${cap} GPM` : '') + (pr ? ` @ ${pr}` : ''), area: info.area });
+    }
+  }
+  return { cut_in, cut_out, pumps };
+}
+
 // ---------------------------------------------------------------- whole report
 function analyse(pages, opts = {}) {
   if (opts.embedded) return fromEmbedded(opts.embedded);
   const infos = pages.map(pageInfo);
   if (isAppPdf(infos) && opts.templates) { const r = analyseApp(infos, opts.templates); if (r.groups.length) return r; }
+  return analyseOther(pages.map(p => ({ ...pageInfo({ ...p, items: joinTight(p.items) }), rules: p.rules || [] })));
+}
+function analyseOther(infos) {
+  if (isSummary(infos)) { const r = analyseSummary(infos); if (r.groups.length) return r; }
   const common = k => { const c = {}; infos.forEach(i => { if (i[k]) c[i[k]] = (c[i[k]] || 0) + 1; }); return Object.entries(c).sort((a, b) => b[1] - a[1]).map(e => e[0])[0] || ''; };
   const out = { project: common('project'), location: common('location'), engineer: common('engineer'), tech1: common('tech1'), tech2: common('tech2'), groups: [], skipped: [] };
   const group = (key, unit) => { let g = out.groups.find(x => x.key === key && (x.unit || '') === (unit || '')); if (!g) out.groups.push(g = { key, unit: unit || '', label: LABELS[key] || key, rows: [], pages: [], kind: '' }); return g; };
@@ -210,7 +363,9 @@ function analyse(pages, opts = {}) {
       pumpPages++;
       const type = info.sys.pump; const area = info.area;
       const name = [type || 'Fire Pump', area].filter(Boolean).join(' – ');
-      if (!pumps.rows.some(r => r.name === name)) pumps.rows.push({ pump_type: type, name, area });
+      const ex = pumpExtras(info);
+      if (ex.pumps.length) ex.pumps.forEach(p => { if (!pumps.rows.some(r => r.title === p.title && r.area === p.area)) pumps.rows.push({ ...p, name: p.title }); });
+      else if (!pumps.rows.some(r => r.name === name)) pumps.rows.push({ pump_type: type, name, area, cut_in: ex.cut_in, cut_out: ex.cut_out });
       pumps.pages.push(pn); return;
     }
     if (['fire_alarm', 'stairwell', 'sprinkler', 'hydrant'].includes(k)) { const g = group(k, info.area); g.pages.push(pn); return; }
@@ -236,6 +391,36 @@ function analyse(pages, opts = {}) {
   return out;
 }
 
+
+// the table's horizontal border lines (from the PDF drawing): they tell exactly where one row ends and the next begins
+async function tableRules(lib, pg, vp) {
+  const ol = await pg.getOperatorList(); const O = lib.OPS; const out = [];
+  let m = [1, 0, 0, 1, 0, 0]; const stack = [];
+  const mul = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+  const pt = (x, y) => { const X = m[0] * x + m[2] * y + m[4], Y = m[1] * x + m[3] * y + m[5]; const v = vp.convertToViewportPoint(X, Y); return { x: v[0], y: v[1] }; };
+  const seg = (p, q) => { if (Math.abs(p.y - q.y) < 1.2 && Math.abs(p.x - q.x) > 12) out.push({ y: (p.y + q.y) / 2, x0: Math.min(p.x, q.x), x1: Math.max(p.x, q.x) }); };
+  for (let i = 0; i < ol.fnArray.length; i++) {
+    const fn = ol.fnArray[i], args = ol.argsArray[i];
+    if (fn === O.save) stack.push(m); else if (fn === O.restore) m = stack.pop() || [1, 0, 0, 1, 0, 0];
+    else if (fn === O.transform) m = mul(m, args);
+    else if (fn === O.constructPath && Array.isArray(args[0])) {
+      const ops = args[0], c = args[1]; let k = 0, cur = null, start = null;
+      for (const op of ops) {
+        if (op === O.rectangle) { const [x, y, w, h] = c.slice(k, k + 4); k += 4; const a = pt(x, y), b = pt(x + w, y + h);
+          if (Math.abs(a.x - b.x) > 12) { if (Math.abs(a.y - b.y) < 3) out.push({ y: (a.y + b.y) / 2, x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x) }); else { seg(a, { x: b.x, y: a.y }); seg({ x: a.x, y: b.y }, b); } } }
+        else if (op === O.moveTo) { cur = start = pt(c[k], c[k + 1]); k += 2; }
+        else if (op === O.lineTo) { const q = pt(c[k], c[k + 1]); k += 2; if (cur) seg(cur, q); cur = q; }
+        else if (op === O.curveTo) { k += 6; cur = null; } else if (op === O.curveTo2 || op === O.curveTo3) { k += 4; cur = null; }
+        else if (op === O.closePath) { if (cur && start) seg(cur, start); cur = start; }
+      }
+    }
+  }
+  // merge pieces of the same line
+  out.sort((a, b) => a.y - b.y || a.x0 - b.x0); const merged = [];
+  for (const r of out) { const l = merged.find(q => Math.abs(q.y - r.y) < 1.5 && r.x0 <= q.x1 + 3 && r.x1 >= q.x0 - 3); if (l) { l.x0 = Math.min(l.x0, r.x0); l.x1 = Math.max(l.x1, r.x1); } else merged.push({ ...r }); }
+  return merged;
+}
+
 // ---------------------------------------------------------------- browser: read the PDF file
 async function readPdf(file, onProgress) {
   const lib = root.pdfjsLib; if (!lib) throw new Error('PDF reader not loaded');
@@ -243,7 +428,8 @@ async function readPdf(file, onProgress) {
   const doc = await lib.getDocument({ data, isEvalSupported: false }).promise; const pages = [];
   for (let p = 1; p <= doc.numPages; p++) {
     const pg = await doc.getPage(p); const vp = pg.getViewport({ scale: 1 }); const tc = await pg.getTextContent();
-    pages.push({ w: vp.width, h: vp.height, items: tc.items.filter(i => i.str && i.str.trim()).map(i => { const h = Math.abs(i.transform[3]) || i.height || 8; return { s: i.str, x: i.transform[4], y: vp.height - i.transform[5] - h, w: i.width, h }; }) });
+    let rules = []; try { rules = await tableRules(lib, pg, vp); } catch (e) { console.warn('table lines', e); }
+    pages.push({ w: vp.width, h: vp.height, rules, items: tc.items.filter(i => i.str && i.str.trim()).map(i => { const h = Math.abs(i.transform[3]) || i.height || 8; return { s: i.str, x: i.transform[4], y: vp.height - i.transform[5] - h, w: i.width, h }; }) });
     if (onProgress) onProgress(p, doc.numPages);
   }
   let embedded = null;
@@ -253,6 +439,25 @@ async function readPdf(file, onProgress) {
   return pages;
 }
 
-const api = { analyse, readPdf, parseTable, pageInfo, LABELS };
+
+// ---------------------------------------------------------------- photo / screenshot of a report: text recognition (needs internet the first time)
+async function readImage(file, onProgress) {
+  const T = root.Tesseract; if (!T) throw new Error('Text recognition is not loaded');
+  const base = root.DF_OCR_BASE || 'vendor/ocr/';
+  const worker = await T.createWorker('eng', 1, { workerPath: base + 'worker.min.js', corePath: base + 'core/', langPath: base + 'lang/', gzip: true,
+    logger: m => { if (onProgress && m.status === 'recognizing text') onProgress(Math.round((m.progress || 0) * 100)); } });
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: '11', preserve_interword_spaces: '1' });
+    const { data } = await worker.recognize(file, {}, { blocks: true });
+    const words = []; (data.blocks || []).forEach(b => (b.paragraphs || []).forEach(p => (p.lines || []).forEach(l => (l.words || []).forEach(w => { const t = norm(w.text).replace(/^[|‘’'"`]+|[|‘’'"`]+$/g, ''); if (t && w.confidence > 35) words.push({ s: t, x: w.bbox.x0, y: w.bbox.y0, w: w.bbox.x1 - w.bbox.x0, h: w.bbox.y1 - w.bbox.y0 }); }))));
+    if (words.length < 8) throw new Error('No readable text was found in this picture. Take the photo straight, sharp and in good light – or use the PDF.');
+    // scale the picture so its text is the size of PDF text (the table reader measures in points)
+    const hs = words.map(w => w.h).sort((a, b) => a - b); const k = 9.5 / (hs[Math.floor(hs.length / 2)] || 9.5);
+    const items = words.map(w => ({ s: w.s, x: w.x * k, y: w.y * k, w: w.w * k, h: w.h * k }));
+    const pages = [{ w: (data.imageWidth || 2000) * k, h: (data.imageHeight || 2000) * k, items }]; pages.fromImage = true; return pages;
+  } finally { try { await worker.terminate(); } catch (e) {} }
+}
+
+const api = { analyse, readPdf, readImage, parseTable, pageInfo, joinTight, LABELS };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.DFImport = api;
 })(typeof window !== 'undefined' ? window : globalThis);

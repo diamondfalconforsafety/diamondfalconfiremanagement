@@ -219,12 +219,18 @@ const C = DF.Cloud = {
     const ref = col('reports').doc(String(id));
     try {
       if (!navigator.onLine) throw new Error('offline');
-      // weak signal on site: do not wait more than 8 seconds for the server
+      // own workspace (open website): only this account writes here – merge on the phone against the latest copy it has
+      // (kept up to date live) and save through the safety copy. A server transaction could finish late on a weak signal
+      // and overwrite newer work, so it is not used here.
+      if (OPEN) throw new Error('local merge');
+      // weak signal on site: do not wait more than 8 seconds for the server – and a transaction that gave up never writes later
+      let late = false;
       const next = await Promise.race([db.runTransaction(async t => {
-        const d = await t.get(ref); const cur = d.data();
+        if (late) throw new Error('late');
+        const d = await t.get(ref); const cur = d.data(); if (late) throw new Error('late');
         const merged = base ? DFMerge.mergeReport({ header: cur.header, sections: cur.sections }, base, mine) : mine;
         const nx = clean(build(cur, merged)); t.set(ref, nx); return nx;
-      }), new Promise((_, rej) => setTimeout(() => rej(new Error('slow network')), 8000))]);
+      }), new Promise((_, rej) => setTimeout(() => { late = true; rej(new Error('slow network')); }, 8000))]);
       return next;
     } catch (e) { // offline or weak signal: saved on the phone (safety copy) and sent when the internet is back
       const cur = mem.reports.get(id); const merged = base ? DFMerge.mergeReport({ header: cur.header, sections: cur.sections }, base, mine) : mine;
