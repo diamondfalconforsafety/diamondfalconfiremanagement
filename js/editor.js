@@ -65,6 +65,14 @@ const autosaveLocal = DF.debounce(() => {
   const r = Ed.rep; if (!r) return;
   try { localStorage.setItem('dfs_draft:' + (r.id || r.localId), JSON.stringify({ at: Date.now(), rep: { ...r, attachments: undefined, history: undefined } })); } catch {}
 }, 600);
+// the phone hides or closes the app (home button, a call, swiped away, battery): save at once, do not wait for the timers
+function flushNow() {
+  const r = Ed.rep; if (!Ed.dirty || !r) return;
+  try { localStorage.setItem('dfs_draft:' + (r.id || r.localId), JSON.stringify({ at: Date.now(), rep: { ...r, attachments: undefined, history: undefined } })); } catch {}
+  if (r.id && $('#edbar') && !Ed.saving) save({ silent: true, auto: true });
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushNow(); });
+window.addEventListener('pagehide', flushNow);
 Ed.onSynced = (localId, rep) => {
   const r = Ed.rep; if (!r || !$('#edbar')) return;
   if (localId && r.localId === localId && !r.id) { r.id = rep.id; history.replaceState(null, '', '#/report/' + rep.id); }

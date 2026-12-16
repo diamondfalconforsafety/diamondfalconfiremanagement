@@ -24,7 +24,10 @@ const Pend = {
   open() { if (this.db) return this.db; this.db = new Promise((res, rej) => { const q = indexedDB.open('dfs_pending', 1); q.onupgradeneeded = () => q.result.createObjectStore('p', { keyPath: 'k' }); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); return this.db; },
   async tx(mode, fn) { const d = await this.open(); return new Promise((res, rej) => { const t = d.transaction('p', mode); const r = fn(t.objectStore('p')); t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error); }); },
   key: (c, id) => user.uid + '|' + c + '|' + id,
-  async add(c, id, data) { const e = { k: Pend.key(c, id), uid: user.uid, c, id: String(id), data, at: Date.now() + Math.random() }; try { await this.tx('readwrite', s => s.put(e)); } catch (x) { console.warn('pending', x); } Pend.changed(); return e.at; },
+  async add(c, id, data) { const e = { k: Pend.key(c, id), uid: user.uid, c, id: String(id), data, at: Date.now() + Math.random() }; try { await this.tx('readwrite', s => s.put(e)); } catch (x) { console.warn('pending', x);
+      // the phone could not keep its safety copy (storage full or blocked): say so at once, the cloud copy is still tried
+      if (!Pend._warned && DF.toast) { Pend._warned = true; setTimeout(() => { Pend._warned = false; }, 60000); DF.toast('This phone\'s storage is full – free some space so work is kept safely when there is no internet', 'err', 10000); } }
+    Pend.changed(); return e.at; },
   async done(c, id, at) { try { const d = await this.open(); await new Promise(res => { const t = d.transaction('p', 'readwrite'); const st = t.objectStore('p'); const g = st.get(Pend.key(c, id)); g.onsuccess = () => { if (g.result && g.result.at === at) st.delete(Pend.key(c, id)); }; t.oncomplete = res; t.onerror = res; }); } catch {} Pend.changed(); },
   async mine() { try { const all = await this.tx('readonly', s => s.getAll()); return (all || []).filter(e => e.uid === user.uid); } catch { return []; } },
   async count() { return (await this.mine()).length; },
@@ -52,8 +55,11 @@ function reconcile(id, cur) {
 function send(c, id, data) {
   const ref = col(c).doc(String(id)); const ready = Pend.add(c, id, data);
   const pr = ready.then(at => ref.set(data).then(() => Pend.done(c, id, at), e => { console.warn('save', c, id, e);
-    const perm = /permission|invalid|exceed|too large/i.test(String(e && (e.code || e.message)));
-    if (perm) { Pend.done(c, id, at); if (DF.toast) DF.toast('Could not save to the cloud: ' + (e.message || e.code), 'err', 8000); } }));
+    const why = String(e && (e.code || e.message));
+    // refused by the database rules (e.g. an approved report): it can never be sent, so drop it and say so
+    if (/permission/i.test(why)) { Pend.done(c, id, at); if (DF.toast) DF.toast('Could not save to the cloud: ' + (e.message || e.code), 'err', 8000); }
+    // any other refusal (too large, invalid): keep the copy on this phone – never thrown away – and say so
+    else if (/invalid|exceed|too large/i.test(why) && DF.toast) DF.toast('The cloud refused this save (' + (e.message || e.code) + '). It is kept on this phone – please tell the administrator.', 'err', 10000); }));
   return pr;
 }
 const C = DF.Cloud = {
@@ -64,6 +70,8 @@ const C = DF.Cloud = {
     app = firebase.initializeApp(cfg); auth = firebase.auth(); db = firebase.firestore();
     if (cfg.emulator) { auth.useEmulator('http://' + cfg.emulator + ':9099'); db.useEmulator(cfg.emulator, 8080); }
     db.enablePersistence({ synchronizeTabs: true }).catch(() => {}); // works offline, syncs when back online
+    // ask the browser / phone to keep this app's saved data even when storage runs low (no automatic clearing)
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch {}
   },
   currentUser() { C.start(); return new Promise(res => { const off = auth.onAuthStateChanged(u => { off(); res(u); }); }); },
   async signIn(email, password) { C.start(); await auth.signInWithEmailAndPassword(email.trim(), password); },
