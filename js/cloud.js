@@ -31,6 +31,24 @@ const Pend = {
   changed() { clearTimeout(Pend._t); Pend._t = setTimeout(async () => { const n = user ? await Pend.count() : 0; C.pending = n; if (DF.onPendingChange) DF.onPendingChange(n); }, 300); },
 };
 // write to the cloud: saved on the phone at once (works offline), confirmed later; a refusal is reported, never silent
+// two phones of the same account saving the same report at the same moment: whichever write reached the server last
+// would hide the other phone's change. For 2 minutes after a save, if the server copy no longer contains this phone's
+// change, merge both and save again (at most 3 times per save, so two phones can never loop).
+const recent = new Map();
+function reconcile(id, cur) {
+  const r = recent.get(id); if (!r) return;
+  if (Date.now() - r.at > 120000 || r.n >= 3) { recent.delete(id); return; }
+  try {
+    const sv = { header: cur.header, sections: cur.sections };
+    // the other phone's changes on top of mine (the other phone wins where both changed the same cell), in the server's order
+    const both = DFMerge.mergeReport(sv, sv, DFMerge.mergeReport(r.mine, r.base, sv));
+    if (DFMerge.same(both, sv)) return; // my change is already there
+    const merged = both;
+    if (cur.status === 'approved') { recent.delete(id); return; }
+    r.n++; const next = clean(r.build(cur, merged)); mem.reports.set(id, next); send('reports', id, next);
+    if (DF.onCloudChange) DF.onCloudChange('reports');
+  } catch (e) { console.warn('reconcile', e); recent.delete(id); }
+}
 function send(c, id, data) {
   const ref = col(c).doc(String(id)); const ready = Pend.add(c, id, data);
   const pr = ready.then(at => ref.set(data).then(() => Pend.done(c, id, at), e => { console.warn('save', c, id, e);
@@ -53,7 +71,8 @@ const C = DF.Cloud = {
   async resetPassword(email) { C.start(); await auth.sendPasswordResetEmail(email.trim()); },
   // email code: step 1 checks the password and emails a code; step 2 exchanges the code for a sign-in pass
   async otp(action, data) {
-    const r = await fetch(window.DF_OTP_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, ...data }) });
+    let r; try { r = await fetch(window.DF_OTP_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, ...data }) }); }
+    catch { throw Object.assign(new Error('The code service is not reachable – check the internet and try again'), { code: 'network' }); }
     if (!r.ok) throw Object.assign(new Error('The code service is not reachable – check the internet and try again'), { code: 'network' });
     return r.json();
   },
@@ -79,12 +98,16 @@ const C = DF.Cloud = {
     }
     await C.ensureMember();
     await Promise.all(COLLS.map(c => new Promise((res, rej) => {
-      let first = true;
+      let first = true, asked = false;
       let q = col(c); if (c === 'activity') q = q.orderBy('id', 'desc').limit(300);
       const t = setTimeout(() => { if (first) { first = false; res(); } }, 12000);
       q.onSnapshot(snap => {
-        snap.docChanges().forEach(ch => { const id = idOf(ch.doc.id); if (ch.type === 'removed') mem[c].delete(id); else mem[c].set(id, ch.doc.data()); });
-        if (first && snap.empty && snap.metadata.fromCache && navigator.onLine) return; // wait for the server copy on a new phone
+        snap.docChanges().forEach(ch => { const id = idOf(ch.doc.id); if (ch.type === 'removed') mem[c].delete(id); else { mem[c].set(id, ch.doc.data()); if (c === 'reports' && !ch.doc.metadata.hasPendingWrites) reconcile(id, ch.doc.data()); } });
+        if (first && snap.empty && snap.metadata.fromCache && navigator.onLine) { // wait for the server copy on a new phone
+          // an empty list gets no second event from the server, so ask the server once instead of waiting 12 seconds
+          if (!asked) { asked = true; q.get({ source: 'server' }).then(s => { if (first && s.empty) { first = false; clearTimeout(t); res(); } }).catch(() => {}); }
+          return;
+        }
         if (first) { first = false; clearTimeout(t); res(); } else if (DF.onCloudChange) DF.onCloudChange(c);
       }, e => { if (first) { first = false; rej(e); } else console.warn(c, e); });
     })));
@@ -234,7 +257,7 @@ const C = DF.Cloud = {
       return next;
     } catch (e) { // offline or weak signal: saved on the phone (safety copy) and sent when the internet is back
       const cur = mem.reports.get(id); const merged = base ? DFMerge.mergeReport({ header: cur.header, sections: cur.sections }, base, mine) : mine;
-      const next = clean(build(cur, merged)); send('reports', id, next); return next;
+      const next = clean(build(cur, merged)); send('reports', id, next); if (base) recent.set(id, { base, mine, build, at: Date.now(), n: 0 }); return next;
     }
   },
   async history(reportId) { const s = await col('history').where('report_id', '==', reportId).get(); return s.docs.map(d => d.data()); },

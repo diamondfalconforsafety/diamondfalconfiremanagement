@@ -279,6 +279,8 @@ const T = {
 "Create my account": "إنشاء حسابي",
 "Your full name": "اسمك الكامل",
 "Password (at least 6 characters)": "كلمة المرور (6 أحرف على الأقل)",
+"Password (at least 8 characters, letters and numbers)": "كلمة المرور (8 أحرف على الأقل، حروف وأرقام)",
+"The password must have at least 8 characters with letters and numbers": "يجب أن تكون كلمة المرور 8 أحرف على الأقل وتحتوي على حروف وأرقام",
 "Confirm password": "تأكيد كلمة المرور",
 "Create your free account. Your reports, sites and checklists are saved online in your own account – you can open them from any phone or computer.": "أنشئ حسابك المجاني. تُحفظ تقاريرك ومواقعك وقوائم الفحص في حسابك على الإنترنت – ويمكنك فتحها من أي جوال أو كمبيوتر.",
 "Please type your name": "يرجى كتابة اسمك",

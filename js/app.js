@@ -763,7 +763,7 @@ function openLogin(why) {
     <form id="suF" class="stack ${tab === 'up' ? '' : 'hidden'}"><div class="msg"></div>
       <div class="alert info">Create your free account. Your reports, sites and checklists are saved online in your own account – you can open them from any phone or computer.</div>
       ${fld('name', 'Your full name', 'text', 'required autocomplete="name"')}${fld('email', 'Email', 'email', 'required autocomplete="username" inputmode="email" dir="ltr"')}
-      ${fld('password', 'Password (at least 6 characters)', 'password', 'required minlength="6" autocomplete="new-password" dir="ltr"')}${fld('password2', 'Confirm password', 'password', 'required minlength="6" autocomplete="new-password" dir="ltr"')}
+      ${fld('password', 'Password (at least 8 characters, letters and numbers)', 'password', 'required minlength="8" autocomplete="new-password" dir="ltr"')}${fld('password2', 'Confirm password', 'password', 'required minlength="8" autocomplete="new-password" dir="ltr"')}
       <button class="btn primary block lg" type="submit">${ic('plus')} Create my account</button></form>
     <div class="row no-tr" style="justify-content:center;gap:8px;margin-top:14px"><button class="btn sm" type="button" data-lang="en">English</button><button class="btn sm" type="button" data-lang="ar">العربية</button></div>
     ${DF.native() ? '' : `<a class="btn block" href="download/" style="margin-top:12px">${ic('download')} Download the app (Android / iPhone)</a>`}`);
@@ -804,6 +804,7 @@ function openLogin(why) {
   bindForm($('#suF'), async d => {
     if (!String(d.name || '').trim()) throw new Error('Please type your name');
     if (d.password !== d.password2) throw new Error('The two passwords are not the same');
+    if (String(d.password).length < 8 || !/[A-Za-z]/.test(d.password) || !/[0-9]/.test(d.password)) throw new Error('The password must have at least 8 characters with letters and numbers');
     try { await DF.Cloud.signUp(d.name, d.email, d.password); } catch (e) { throw new Error(why2(e)); }
     if (OTP) { await DF.Cloud.signOut(); return startCode(d.email, d.password); } // the first code also proves the email is real
     location.hash = '#/dashboard'; location.reload();
