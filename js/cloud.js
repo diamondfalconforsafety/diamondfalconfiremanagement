@@ -17,6 +17,27 @@ const col = c => (OPEN ? db.collection('users').doc(user.uid).collection(c) : db
 const SUP_EMAIL = 'diamondfalconforsafety@gmail.com';
 const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 
+// ---- safety copy on this device: every change is kept here until the cloud confirms it received it,
+// and sent again at the next start if the app was closed, signed out or restarted before that
+const Pend = {
+  db: null,
+  open() { if (this.db) return this.db; this.db = new Promise((res, rej) => { const q = indexedDB.open('dfs_pending', 1); q.onupgradeneeded = () => q.result.createObjectStore('p', { keyPath: 'k' }); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); return this.db; },
+  async tx(mode, fn) { const d = await this.open(); return new Promise((res, rej) => { const t = d.transaction('p', mode); const r = fn(t.objectStore('p')); t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error); }); },
+  key: (c, id) => user.uid + '|' + c + '|' + id,
+  async add(c, id, data) { const e = { k: Pend.key(c, id), uid: user.uid, c, id: String(id), data, at: Date.now() + Math.random() }; try { await this.tx('readwrite', s => s.put(e)); } catch (x) { console.warn('pending', x); } Pend.changed(); return e.at; },
+  async done(c, id, at) { try { const d = await this.open(); await new Promise(res => { const t = d.transaction('p', 'readwrite'); const st = t.objectStore('p'); const g = st.get(Pend.key(c, id)); g.onsuccess = () => { if (g.result && g.result.at === at) st.delete(Pend.key(c, id)); }; t.oncomplete = res; t.onerror = res; }); } catch {} Pend.changed(); },
+  async mine() { try { const all = await this.tx('readonly', s => s.getAll()); return (all || []).filter(e => e.uid === user.uid); } catch { return []; } },
+  async count() { return (await this.mine()).length; },
+  changed() { clearTimeout(Pend._t); Pend._t = setTimeout(async () => { const n = user ? await Pend.count() : 0; C.pending = n; if (DF.onPendingChange) DF.onPendingChange(n); }, 300); },
+};
+// write to the cloud: saved on the phone at once (works offline), confirmed later; a refusal is reported, never silent
+function send(c, id, data) {
+  const ref = col(c).doc(String(id)); const ready = Pend.add(c, id, data);
+  const pr = ready.then(at => ref.set(data).then(() => Pend.done(c, id, at), e => { console.warn('save', c, id, e);
+    const perm = /permission|invalid|exceed|too large/i.test(String(e && (e.code || e.message)));
+    if (perm) { Pend.done(c, id, at); if (DF.toast) DF.toast('Could not save to the cloud: ' + (e.message || e.code), 'err', 8000); } }));
+  return pr;
+}
 const C = DF.Cloud = {
   config() { if (OPEN) return window.DF_FB_CONFIG || null; try { return JSON.parse(localStorage.getItem('dfs_fb') || 'null') || window.DF_FB_CONFIG || null; } catch { return window.DF_FB_CONFIG || null; } },
   start() {
@@ -47,7 +68,13 @@ const C = DF.Cloud = {
     mem = memRef; C.start(); user = await C.currentUser();
     if (!user) { const e = new Error('Please sign in'); e.auth = true; throw e; }
     if (OPEN && window.DF_OTP_URL) { // email-code sign-in: only a session opened with a code (claim otp) and less than 30 days old
-      let ok = false; try { const r = await user.getIdTokenResult(); ok = r.claims.otp === true && (Date.now() / 1000 - (+r.claims.auth_time || 0)) < OTP_DAYS * 86400; } catch {}
+      const key = 'dfs_otp_' + user.uid; let ok = false, net = false;
+      try { const r = await user.getIdTokenResult(); ok = r.claims.otp === true && (Date.now() / 1000 - (+r.claims.auth_time || 0)) < OTP_DAYS * 86400; if (ok) try { localStorage.setItem(key, String(+r.claims.auth_time)); } catch {} }
+      catch (e) { net = !navigator.onLine || /network/i.test(String(e && (e.code || e.message))); }
+      if (!ok && net) { // no internet: keep working if this phone confirmed the email code within the last 30 days
+        let t = 0; try { t = +localStorage.getItem(key) || 0; } catch {}
+        ok = t > 0 && (Date.now() / 1000 - t) < OTP_DAYS * 86400;
+      }
       if (!ok) { await auth.signOut(); user = null; const e = new Error('Please sign in'); e.auth = true; throw e; }
     }
     await C.ensureMember();
@@ -62,6 +89,7 @@ const C = DF.Cloud = {
       }, e => { if (first) { first = false; rej(e); } else console.warn(c, e); });
     })));
     member = mem.members.get(user.uid);
+    await C.resendPending();
     if (OPEN) await C.afterOpenInit();
   },
   // open website: am I a supervisor? + my entry in the supervisor's user list + reports already waiting for approval
@@ -92,6 +120,13 @@ const C = DF.Cloud = {
   },
   unqueue(id) { return db.collection('queue').doc(user.uid + '_' + id).delete().catch(() => {}); },
   _mem: () => mem,
+  // changes kept on this phone that the cloud never confirmed: put them back in the app and send them again
+  async resendPending() {
+    const list = (await Pend.mine()).sort((a, b) => a.at - b.at); if (!list.length) { Pend.changed(); return; }
+    for (const e of list) { const id = idOf(e.id); if (e.c !== 'blobs' && mem[e.c]) mem[e.c].set(id, e.data); col(e.c).doc(e.id).set(e.data).then(() => Pend.done(e.c, e.id, e.at), x => { console.warn('resend', x); if (/permission|invalid/i.test(String(x && (x.code || x.message)))) Pend.done(e.c, e.id, e.at); }); }
+    Pend.changed(); C._restored = list.filter(e => e.c !== 'blobs').length + list.filter(e => e.c === 'blobs').length;
+  },
+  pendingCount: () => Pend.count(),
   async seenNotice(id) { await col('notices').doc(String(id)).delete().catch(() => {}); },
   // ---- supervisor: other people's accounts (allowed by the database rules only for supervisors)
   sv: {
@@ -149,7 +184,7 @@ const C = DF.Cloud = {
     return { id: user.uid, name: m.name || user.email, email: user.email, phone: m.phone || '', job_title: m.job_title || '', role: admin ? 'admin' : 'technician', status: 'active', created_at: m.created_at, perms };
   },
   uid: () => Date.now() * 1000 + Math.floor(Math.random() * 1000),
-  put(store, obj) { if (store === 'blobs') return C.putBlob(obj.id, obj.blob); return col(store).doc(String(obj.id)).set(clean(obj)); },
+  put(store, obj) { if (store === 'blobs') return C.putBlob(obj.id, obj.blob); send(store, obj.id, clean(obj)); return Promise.resolve(); }, // never waits for the internet
   del(store, id) { return col(store).doc(String(id)).delete(); },
   // photos are stored inside the database (free plan has no file storage), compressed to stay small
   async shrink(blob, max, q) {
@@ -161,9 +196,14 @@ const C = DF.Cloud = {
     if (/^image\//.test(blob.type || 'image/')) { if (blob.size > 520000) blob = await C.shrink(blob, 1400, 0.72); if (blob.size > 650000) blob = await C.shrink(blob, 1100, 0.6); }
     const data = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
     if (data.length > 950000) throw new DF.ApiError('Photo is too large for the free cloud plan. Take it again a little further away.', 400);
-    return col('blobs').doc(String(id)).set({ id, type: blob.type, data });
+    send('blobs', id, { id, type: blob.type, data }); // kept on the phone now, uploaded when online
   },
-  async getBlob(id) { const d = await col('blobs').doc(String(id)).get(); if (!d.exists) return null; return (await fetch(d.data().data)).blob(); },
+  async getBlob(id) {
+    let d = null; try { d = await col('blobs').doc(String(id)).get(); } catch {}
+    let data = d && d.exists ? d.data().data : null;
+    if (!data) { const p = (await Pend.mine()).find(e => e.c === 'blobs' && e.id === String(id)); data = p && p.data.data; } // photo taken offline, not uploaded yet
+    return data ? (await fetch(data)).blob() : null;
+  },
   delBlob(id) { return col('blobs').doc(String(id)).delete(); },
   // sequential report numbers shared by all phones (DF-PPM-2026-0001, 0002, …)
   async nextNo(base) {
@@ -179,14 +219,16 @@ const C = DF.Cloud = {
     const ref = col('reports').doc(String(id));
     try {
       if (!navigator.onLine) throw new Error('offline');
-      return await db.runTransaction(async t => {
+      // weak signal on site: do not wait more than 8 seconds for the server
+      const next = await Promise.race([db.runTransaction(async t => {
         const d = await t.get(ref); const cur = d.data();
         const merged = base ? DFMerge.mergeReport({ header: cur.header, sections: cur.sections }, base, mine) : mine;
-        const next = clean(build(cur, merged)); t.set(ref, next); return next;
-      });
-    } catch (e) { // offline: write to the phone's cache, Firestore sends it when back online
+        const nx = clean(build(cur, merged)); t.set(ref, nx); return nx;
+      }), new Promise((_, rej) => setTimeout(() => rej(new Error('slow network')), 8000))]);
+      return next;
+    } catch (e) { // offline or weak signal: saved on the phone (safety copy) and sent when the internet is back
       const cur = mem.reports.get(id); const merged = base ? DFMerge.mergeReport({ header: cur.header, sections: cur.sections }, base, mine) : mine;
-      const next = clean(build(cur, merged)); ref.set(next); return next;
+      const next = clean(build(cur, merged)); send('reports', id, next); return next;
     }
   },
   async history(reportId) { const s = await col('history').where('report_id', '==', reportId).get(); return s.docs.map(d => d.data()); },
@@ -209,6 +251,6 @@ const C = DF.Cloud = {
     return m;
   },
   async updateMember(uid, patch) { if (uid === user.uid && (patch.active === false || patch.role === 'technician')) throw new DF.ApiError('You cannot change your own role or disable yourself', 400); await col('members').doc(uid).set(patch, { merge: true }); },
-  async updateMe(patch) { await col('members').doc(user.uid).set(patch, { merge: true }); },
+  async updateMe(patch) { const m = { ...(mem.members.get(user.uid) || member || {}), ...patch }; mem.members.set(user.uid, m); send('members', user.uid, clean(m)); },
 };
 })();

@@ -303,6 +303,7 @@ const T = {
 "Could not sign in – please try again": "تعذر تسجيل الدخول – حاول مرة أخرى",
 "The code service is not reachable – check the internet and try again": "خدمة الرمز غير متاحة – تحقق من الإنترنت وحاول مرة أخرى",
 "Download the app (Android / iPhone)": "تحميل التطبيق (أندرويد / آيفون)",
+'Saved on this phone (no internet) – it will upload automatically when the internet is back': 'تم الحفظ على هذا الجوال (بدون إنترنت) – سيُرفع تلقائياً عند عودة الإنترنت',
 'Supervisor': 'المشرف',
 'Approvals': 'الاعتمادات',
 'All users': 'جميع المستخدمين',
@@ -336,6 +337,10 @@ const T = {
 };
 const P = [
   [/^\. Check the inbox \(and spam\)\. The code works for (\d+) minutes\.$/, m => `. تحقق من البريد الوارد (والرسائل غير المرغوب فيها). الرمز صالح لمدة ${m[1]} دقائق.`],
+  [/^☁ (\d+) waiting for internet$/, m => `☁ ${m[1]} بانتظار الإنترنت`],
+  [/^⟳ Uploading (\d+)…$/, m => `⟳ جارٍ رفع ${m[1]}…`],
+  [/^(\d+) change\(s\) saved on this phone earlier were sent to the cloud again$/, m => `تم إرسال ${m[1]} من التغييرات المحفوظة على هذا الجوال إلى السحابة`],
+  [/^Could not save to the cloud: (.*)$/, m => `تعذّر الحفظ في السحابة: ${m[1]}`],
   [/^Report (.+) was approved by (.+)$/, m => `اعتمد ${m[2]} التقرير ${m[1]}`],
   [/^Report (.+) was returned by ([^:]+)(?:: (.*))?$/, m => `أعاد ${m[2]} التقرير ${m[1]}${m[3] ? ': ' + m[3] : ''}`],
   [/^Approved by (.+)$/, m => `اعتمده ${m[1]}`],

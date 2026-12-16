@@ -326,7 +326,7 @@ async function save({ silent, auto } = {}) {
     Object.assign(r, { id: rep.id, report_no: rep.report_no, version: rep.version, status: rep.status, updated_at: rep.updated_at, updated_by_name: rep.updated_by_name });
     applyServer(rep, sent);
     localStorage.removeItem('dfs_draft:' + r.id);
-    if (!silent) toast('Report saved');
+    if (!silent) toast(navigator.onLine ? 'Report saved' : 'Saved on this phone (no internet) – it will upload automatically when the internet is back', navigator.onLine ? 'ok' : 'warn', navigator.onLine ? 3500 : 5000);
     renderBar();
   } catch (e) {
     if (e.status === 0) await queueSave(payload);

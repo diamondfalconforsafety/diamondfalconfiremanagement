@@ -20,12 +20,25 @@ DF.navExtra = () => {
   return out;
 };
 
+// changes kept on this phone until the cloud confirms them: a counter in the top bar
+DF.onPendingChange = n => {
+  const hdr = document.querySelector('#shell header, header.top, header'); if (!hdr) return;
+  let c = document.getElementById('pendChip');
+  if (!n) { if (c) c.remove(); return; }
+  if (!c) { c = document.createElement('span'); c.id = 'pendChip'; c.style.cssText = 'background:#fff4e5;color:#a65b00;border:1px solid #f0b35a;border-radius:14px;padding:2px 10px;font-size:12px;font-weight:700;white-space:nowrap;margin-inline:6px';
+    const ref = document.getElementById('langBtn'); if (ref && ref.parentNode) ref.parentNode.insertBefore(c, ref); else hdr.appendChild(c); }
+  c.textContent = navigator.onLine ? `⟳ Uploading ${n}…` : `☁ ${n} waiting for internet`; c.title = 'Saved on this phone. Sent automatically when the internet is back.';
+};
+['online', 'offline'].forEach(ev => window.addEventListener(ev, () => { if (DF.Cloud && DF.Cloud.pendingCount) DF.Cloud.pendingCount().then(n => DF.onPendingChange(n)).catch(() => {}); if (ev === 'online' && DF.Cloud && DF.Cloud.resendPending) setTimeout(() => DF.Cloud.resendPending(), 1500); }));
+setInterval(() => { if (DF.Cloud && DF.Cloud.pendingCount && DF.state && DF.state.me) DF.Cloud.pendingCount().then(n => DF.onPendingChange(n)).catch(() => {}); }, 8000);
 DF.afterStart = () => {
   if (isSup() && !unwatch) unwatch = C().sv.watchQueue(list => {
     const before = seenQueue; queue = list; seenQueue = new Set(list.map(q => q.id));
     if (before) { const fresh = list.filter(q => !before.has(q.id)); if (fresh.length) toast(fresh.length === 1 ? `New report for approval: ${fresh[0].report_no} from ${fresh[0].tech_name}` : `${fresh.length} new reports for approval`, 'ok', 6000); }
     qErr = null; updateCounts(); if (location.hash === '#/sv/approvals') DF.render();
   }, e => { qErr = e; if (location.hash === '#/sv/approvals') DF.render(); });
+  if (C()._restored) { toast(`${C()._restored} change(s) saved on this phone earlier were sent to the cloud again`, 'ok', 6000); C()._restored = 0; }
+  C().pendingCount().then(n => DF.onPendingChange(n)).catch(() => {});
   const n = notices(); if (n.length) setTimeout(() => toast(n.length === 1 ? noticeText(n[0]) : `You have ${n.length} new notifications – see Notifications`, n.length === 1 && n[0].act === 'return' ? 'warn' : 'ok', 7000), 2500);
 };
 function updateCounts() { // menu badges without redrawing the page

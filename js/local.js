@@ -25,7 +25,7 @@ function open() {
 function txp(store, mode, fn) { return new Promise((res, rej) => { const t = idb.transaction(store, mode); fn(t.objectStore(store)); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); }
 const sameRec = (a, b) => { if (!a || !b || a === b) return false; const x = { ...a, updated_at: 0 }, y = { ...b, updated_at: 0 }; return JSON.stringify(x) === JSON.stringify(y); };
 const put = (store, obj) => { if (CLOUD && store !== 'blobs' && store !== 'history' && store !== 'reports' && sameRec(mem[store].get(obj.id), obj)) return Promise.resolve(); // nothing changed: no online write
-  if (store !== 'blobs') mem[store].set(obj.id, obj); if (CLOUD) { if (store === 'history') return DF.Cloud.put(store, obj); const pr = DF.Cloud.put(store, obj); pr.catch(e => console.warn('save', e)); return Promise.resolve(); } return txp(store, 'readwrite', s => s.put(obj)); };
+  if (store !== 'blobs') mem[store].set(obj.id, obj); if (CLOUD) return DF.Cloud.put(store, obj); return txp(store, 'readwrite', s => s.put(obj)); };
 const del = (store, id) => { mem[store].delete(id); if (CLOUD) return DF.Cloud.del(store, id); return txp(store, 'readwrite', s => s.delete(id)); };
 const putBlob = (id, blob) => CLOUD ? DF.Cloud.putBlob(id, blob) : txp('blobs', 'readwrite', s => s.put({ id, blob }));
 const delBlob = id => CLOUD ? DF.Cloud.delBlob(id) : txp('blobs', 'readwrite', s => s.delete(id));
