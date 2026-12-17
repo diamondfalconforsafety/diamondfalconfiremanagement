@@ -125,6 +125,9 @@ DF.Local = {
     if (M(/^\/api\/reports\/(\d+)\/history\/(\d+)$/)) { const r = await this.getReport(+m[1]); const h = CLOUD ? await DF.Cloud.historyDoc(+m[2]) : mem.history.get(+m[2]); return { ...r, header: clone(h.snapshot.header), sections: clone(h.snapshot.sections), status: h.snapshot.status, version: h.version, historical: true }; }
     if (M(/^\/api\/reports\/(\d+)\/attachments$/)) return this.addPhotos(+m[1], body);
     if (M(/^\/api\/reports\/(\d+)\/(submit|approve|return)$/)) return this.setStatus(+m[1], m[2], body || {});
+    // a generated Emergency / Installation / Repair report opened again for correction by its maker
+    if (M(/^\/api\/reports\/(\d+)\/correct$/)) { const r = mem.reports.get(+m[1]); if (!r || r.deleted) err('Report not found', 404); if (r.type === 'ppm' || r.status !== 'submitted') err('Only a generated report can be corrected');
+      const n = { ...r, correcting: true, updated_at: nowSql() }; await put('reports', n); await this.snapshot(n, 'correcting', clean((body || {}).note)); return this.getReport(n.id); }
     if (M(/^\/api\/reports\/(\d+)$/)) { const id = +m[1]; if (method === 'GET') return this.getReport(id); if (method === 'PUT') return this.updateReport(id, body); if (method === 'DELETE') { if (CLOUD && !this.me().perms.includes('reports.delete')) err('Only the administrator can delete reports', 403); const r = mem.reports.get(id); if (r.status === 'approved' && !this.me().perms.includes('reports.approve')) err('An approved report is locked and cannot be deleted'); if (CLOUD && window.DF_OPEN && r.status === 'submitted' && !(DF.Cloud && DF.Cloud.sup)) err('A submitted report can only be deleted by the administrator'); await put('reports', { ...r, deleted: 1 }); if (CLOUD && window.DF_OPEN && r.status === 'submitted') DF.Cloud.unqueue(id); this.log('delete_report', 'report', id, r.report_no); return { ok: true }; } }
     if (M(/^\/api\/attachments\/(\d+)$/)) { const a = mem.attachments.get(+m[1]); if (!a) err('Not found', 404); if (method === 'PUT') { await put('attachments', { ...a, description: clean(body.description) }); return { ok: true }; } if (method === 'DELETE') { await del('attachments', a.id); await delBlob(a.id); return { ok: true }; } }
     if (p === '/api/dashboard') return this.dashboard(q);
@@ -210,9 +213,11 @@ DF.Local = {
     if ((mem.reports.get(id) || {}).type === 'checklist') err('A site checklist is not submitted. Start a report from it.');
     if (CLOUD && act !== 'submit' && !this.me().perms.includes('reports.approve')) err('Only the administrator can approve or return reports', 403);
     const r = mem.reports.get(id); const to = { submit: 'submitted', approve: 'approved', return: 'draft' }[act];
-    const n = { ...r, ...(act === 'submit' ? { submitted_once: true, submitted_at: nowSql() } : {}), status: to, updated_at: nowSql(), approved_by_name: act === 'approve' ? this.me().name : act === 'return' ? null : r.approved_by_name, approved_at: act === 'approve' ? nowSql() : r.approved_at };
+    const again = act === 'submit' && r.type !== 'ppm' && r.status === 'submitted' && r.correcting; // generated again after a correction
+    if (act === 'submit' && r.status !== 'draft' && !again) err('This report was already sent');
+    const n = { ...r, ...(act === 'submit' ? { submitted_once: true, submitted_at: again ? r.submitted_at || nowSql() : nowSql(), correcting: false, ...(again ? { corrected_at: nowSql() } : {}) } : {}), status: to, updated_at: nowSql(), approved_by_name: act === 'approve' ? this.me().name : act === 'return' ? null : r.approved_by_name, approved_at: act === 'approve' ? nowSql() : r.approved_at };
     await put('reports', n); await this.snapshot(n, { submit: 'submitted', approve: 'approved', return: 'returned' }[act], clean(body.note)); this.log(act + '_report', 'report', id, n.report_no);
-    if (CLOUD && window.DF_OPEN) { if (act === 'submit') { DF.Cloud.queue(n).catch(e => console.warn('queue', e)); DF.Cloud.submitted(n); } else DF.Cloud.unqueue(id); } // supervisor's Approvals list
+    if (CLOUD && window.DF_OPEN) { if (act === 'submit') { if (n.type === 'ppm') DF.Cloud.queue(n).catch(e => console.warn('queue', e)); DF.Cloud.submitted(n, again); } else DF.Cloud.unqueue(id); } // supervisor's Approvals list
     return this.getReport(id);
   },
   async getReport(id) {
@@ -221,7 +226,8 @@ DF.Local = {
     for (const a of atts) a.url = await attUrl(a);
     return { ...clone(r), site_name: s.name, site_address: s.address, site_city: s.city, client_name: (mem.clients.get(r.client_id) || {}).name || null,
       attachments: atts.map(a => ({ ...a })), history: (CLOUD ? await DF.Cloud.history(id).catch(() => []) : all('history')).filter(h => h.report_id === id).sort((a, b) => b.id - a.id).map(({ snapshot, ...h }) => h), shares: [],
-      can: CLOUD ? (() => { const pm = this.me().perms; const ap = pm.includes('reports.approve'); const locked = window.DF_OPEN && r.status === 'approved' && !ap; // approved by the supervisor: locked
+      can: CLOUD ? (() => { const pm = this.me().perms; const ap = pm.includes('reports.approve'); const locked = window.DF_OPEN && ((r.status === 'approved' && !ap) // approved by the supervisor: locked
+          || (r.status === 'submitted' && r.type !== 'ppm' && !r.correcting)); // Emergency / Installation / Repair after Generate: locked until 'Correct'
         return { edit: !locked, approve: ap, delete: pm.includes('reports.delete') && !locked, share: true }; })() : { edit: true, approve: true, delete: true, share: true } };
   },
   async addPhotos(id, fd) {
@@ -235,7 +241,7 @@ DF.Local = {
   listReports(q) {
     const s = (q.q || '').toLowerCase();
     // Service Reports folder: every visit that has a Service Report (the client-signed page), whatever the report type
-    const hasSvc = r => { const v = (r.header || {}).service; return !!(v && Object.keys(v).length); };
+    const hasSvc = r => { const v = (r.header || {}).service; return !!(v && Object.keys(v).length) && !DF.isSimple(r); };
     const svc = q.type === 'service';
     let rows = all('reports').filter(r => !r.deleted && r.type !== 'checklist').map(r => ({ ...r, site_name: (mem.sites.get(r.site_id) || {}).name, client_name: (mem.clients.get(r.client_id) || {}).name }))
       .filter(r => (svc ? hasSvc(r) : (!q.type || r.type === q.type)) && (!q.status || (q.status === 'pending' ? r.status !== 'approved' : r.status === q.status)) && (!q.site_id || r.site_id === +q.site_id)

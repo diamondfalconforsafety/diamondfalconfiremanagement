@@ -45,6 +45,13 @@ const P = {
 };
 const ic = (n, cls = 'ic') => `<svg class="${cls}${n === 'back' ? ' flipx' : ''}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${P[n] || P.doc}"/></svg>`;
 DF.ic = ic;
+// only PPM reports need the administrator's approval; Emergency, Installation and Repair are final when submitted
+DF.needsApproval = r => !!r && r.type === 'ppm';
+// Emergency / Installation / Repair made in the simple Service / Work Completion format (no long form)
+DF.SIMPLE_TYPES = ['emergency', 'installation', 'repair'];
+DF.isSimple = r => !!r && DF.SIMPLE_TYPES.includes(r.type) && !(r.sections || []).some(s => s.mode === 'form');
+DF.stCls = r => r && r.status === 'submitted' && !DF.needsApproval(r) ? (r.correcting ? 'draft' : 'approved') : (r || {}).status;
+DF.stLbl = r => r && r.status === 'submitted' && !DF.needsApproval(r) ? (r.correcting ? 'correcting' : 'generated') : (r || {}).status;
 
 // ------------------------------------------------------------------ utils
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -458,7 +465,7 @@ route('/dashboard', async ({ params }) => {
 function reportRows(rows, empty = 'No reports yet') {
   if (!rows.length) return `<div class="empty">${ic('doc')}<div>${empty}</div></div>`;
   return rows.map(r => `<div class="list-item" onclick="location.hash='#/report/${r.id}'"><div class="kpi" style="padding:0"><div class="ico" style="width:36px;height:36px">${ic(TYPE_ICON[r.type])}</div></div>
-    <div class="grow"><div class="row nowrap"><b class="ellipsis">${esc(r.site_name || 'No site')}</b><span class="badge ${r.status} right">${r.status}</span></div>
+    <div class="grow"><div class="row nowrap"><b class="ellipsis">${esc(r.site_name || 'No site')}</b><span class="badge ${DF.stCls(r)} right">${DF.stLbl(r)}</span></div>
     <div class="xs muted ellipsis">${esc(DF.repNo(r))} · ${fmtDate(r.inspection_date)} · ${esc(r.created_by_name || '')}${r.defects_count ? ` · <span style="color:var(--bad);font-weight:700">${r.defects_count} deficienc${r.defects_count > 1 ? 'ies' : 'y'}</span>` : ''}</div></div></div>`).join('');
 }
 DF.reportRows = reportRows;
@@ -481,7 +488,7 @@ route('/reports/:type', async ({ type, params }) => {
   const load = async (append) => {
     const d = await api('GET', `/api/reports?${qs}&limit=40&offset=${offset}`);
     const rows = d.rows.map(r => `<tr class="click" data-id="${r.id}"><td><b>${esc(isSvc ? DF.Render.serviceNo(r) : DF.repNo(r))}</b><div class="xs muted">${isSvc ? (r.svc_signed ? 'Signed by ' + esc(r.svc_client || 'client') : 'Not signed yet') : TYPE_LABEL[r.type] + ' · v' + r.version}</div></td><td>${esc(r.site_name || '')}<div class="xs muted">${esc(r.client_name || '')}</div></td>
-      <td>${fmtDate(r.inspection_date)}</td><td><span class="badge ${r.status}">${r.status}</span></td><td>${r.defects_count ? `<span class="badge bad">${r.defects_count}</span>` : '<span class="badge good">0</span>'}<span class="xs muted"> / ${r.items_count}</span></td>
+      <td>${fmtDate(r.inspection_date)}</td><td><span class="badge ${DF.stCls(r)}">${DF.stLbl(r)}</span></td><td>${r.defects_count ? `<span class="badge bad">${r.defects_count}</span>` : '<span class="badge good">0</span>'}<span class="xs muted"> / ${r.items_count}</span></td>
       <td class="hide-m">${esc(r.created_by_name || '')}<div class="xs muted">${fmtDate(r.updated_at, true)}</div></td><td style="white-space:nowrap"><a class="btn sm ghost" href="#/report/${r.id}/${isSvc ? 'service' : 'view'}" onclick="event.stopPropagation()" title="Preview">${ic('eye')}</a></td></tr>`).join('');
     if (!append) $('#rlist').innerHTML = d.total ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Report</th><th>Site / Client</th><th>Date</th><th>Status</th><th>Defects</th><th class="hide-m">Created by</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty">${ic('doc')}<div>No reports match these filters.</div></div>`;
     else $('#rlist tbody').insertAdjacentHTML('beforeend', rows);

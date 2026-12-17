@@ -25,6 +25,8 @@ DF.sysNotify = (title, body) => { try { const P = window.Capacitor && window.Cap
   P.LocalNotifications.schedule({ notifications: [{ id: (++sysN % 100000) + 1, title, body, schedule: { at: new Date(Date.now() + 300) } }] }).catch(() => {}); } catch {} };
 const feedText = e => {
   const no = e.report_no || '', tech = e.tech_name || '', by = e.by || '';
+  if (e.kind === 'submit' && e.type && e.type !== 'ppm') return e.again ? L(`${tech} corrected ${TYPE[e.type] || ''} report ${no} and generated it again`, `صحّح ${tech} تقرير ${TYPE_AR[e.type] || ''} ${no} وأنشأه من جديد`)
+    : L(`${tech} generated ${TYPE[e.type] || ''} report ${no} – no approval needed`, `أنشأ ${tech} تقرير ${TYPE_AR[e.type] || ''} ${no} – لا يحتاج اعتماد`);
   if (e.kind === 'submit') return isSup() ? L(`${tech} submitted ${no} – waiting for your approval`, `قدّم ${tech} التقرير ${no} – بانتظار اعتمادك`)
     : L(`New report submitted – ready to download / print: ${no} (${tech})`, `تقرير جديد مُقدَّم – جاهز للتحميل / الطباعة: ${no} (${tech})`);
   if (e.kind === 'approve') return L(`Report ${no} approved by ${by}`, `تم اعتماد التقرير ${no} من ${by}`);
@@ -32,6 +34,7 @@ const feedText = e => {
   return no;
 };
 const TYPE = { ppm: 'PPM', emergency: 'Emergency', installation: 'Installation', repair: 'Repair' };
+const TYPE_AR = { ppm: 'الصيانة الدورية', emergency: 'الطوارئ', installation: 'التركيب', repair: 'الإصلاح' };
 let queue = [], unwatch = null, seenQueue = null, qErr = null;
 const notices = () => { try { return [...DF.Cloud._mem().notices.values()].sort((a, b) => (b.at || '').localeCompare(a.at || '')); } catch { return []; } };
 
@@ -61,6 +64,8 @@ DF.onPendingChange = n => {
 setInterval(() => { if (DF.Cloud && DF.Cloud.pendingCount && DF.state && DF.state.me) DF.Cloud.pendingCount().then(n => DF.onPendingChange(n)).catch(() => {}); }, 8000);
 DF.afterStart = () => {
   if (isSup() && !unwatch) unwatch = C().sv.watchQueue(list => {
+    // only PPM reports wait for approval; an older Emergency / Installation / Repair entry is removed from the list
+    list.filter(q => q.type && q.type !== 'ppm').forEach(q => C().sv.dropQueue(q.id)); list = list.filter(q => !q.type || q.type === 'ppm');
     const before = seenQueue; queue = list; seenQueue = new Set(list.map(q => q.id));
     if (before) { const fresh = list.filter(q => !before.has(q.id)); if (fresh.length) { const m = fresh.length === 1 ? L(`${fresh[0].tech_name} submitted ${DF.repNo(fresh[0])} – waiting for your approval`, `قدّم ${fresh[0].tech_name} التقرير ${DF.repNo(fresh[0])} – بانتظار اعتمادك`) : L(`${fresh.length} new reports waiting for your approval`, `${fresh.length} تقارير جديدة بانتظار اعتمادك`);
       toast(m, 'ok', 7000); DF.sysNotify(L('New report waiting for approval', 'تقرير جديد بانتظار الاعتماد'), m); } }
@@ -72,6 +77,8 @@ DF.afterStart = () => {
   if (isFiler() && /^#?\/?(dashboard)?$/.test(location.hash.replace(/^#\/?/, ''))) DF.go('/rf'); // the accountant opens on his Report File
   if ((isSup() || isFiler()) && !DF._feedW) DF._feedW = C().rf.watchFeed(list => {
     const before = feedIds; feed = list; feedIds = new Set(list.map(e => e.id)); feedErr = null;
+    // the administrator: a pop-up for Emergency / Installation / Repair reports generated (PPM reports come through Approvals)
+    if (before && isSup()) list.filter(e => !before.has(e.id) && e.kind === 'submit' && e.type && e.type !== 'ppm').reverse().forEach(e => { toast(feedText(e), 'ok', 7000); DF.sysNotify(L('Report generated', 'تم إنشاء تقرير'), feedText(e)); });
     if (before && isFiler()) list.filter(e => !before.has(e.id)).reverse().forEach(e => { toast(feedText(e), e.kind === 'return' ? 'warn' : 'ok', 7000); DF.sysNotify(e.kind === 'submit' ? L('New report submitted', 'تقرير جديد مُقدَّم') : e.kind === 'approve' ? L('Report approved', 'تم اعتماد التقرير') : L('Report returned', 'أُعيد التقرير'), feedText(e)); if (e.kind === 'submit') rfCache = null; });
     updateCounts(); if (location.hash === '#/notices') DF.render();
   }, e => { feedErr = e; });
@@ -107,14 +114,15 @@ DF.onCloudChange = c => {
     if (last && k !== DF._lastNotice) { DF._lastNotice = k; toast(noticeText(last), last.act === 'return' ? 'warn' : 'ok', 7000); if (last.act !== 'received') DF.sysNotify(last.act === 'approve' ? L('Report approved', 'تم اعتماد التقرير') : L('Report returned for correction', 'أُعيد التقرير للتصحيح'), noticeText(last)); }
     updateCounts(); if (location.hash === '#/notices') DF.render(); }
 };
-const noticeText = n => n.act === 'received' ? L(`Your report ${n.report_no} was received – waiting for approval by Mohamed Samy`, `تم استلام تقريرك ${n.report_no} – بانتظار اعتماد محمد سامي`)
+const noticeText = n => n.act === 'final' ? L(`Your ${TYPE[n.type] || ''} report ${n.report_no} was generated and sent to Mohamed Samy and the Report File – no approval needed`, `تم إنشاء تقرير ${TYPE_AR[n.type] || ''} ${n.report_no} وإرساله إلى محمد سامي وملف التقارير – لا يحتاج اعتماد`)
+  : n.act === 'received' ? L(`Your report ${n.report_no} was received – waiting for approval by Mohamed Samy`, `تم استلام تقريرك ${n.report_no} – بانتظار اعتماد محمد سامي`)
   : n.act === 'approve' ? L(`Report ${n.report_no} was approved by ${n.by}`, `تم اعتماد التقرير ${n.report_no} من ${n.by}`)
   : L(`Report ${n.report_no} was returned by ${n.by} for correction${n.note ? ': ' + n.note : ''}`, `أُعيد التقرير ${n.report_no} للتصحيح من ${n.by}${n.note ? ': ' + n.note : ''}`);
 
 // ------------------------------------------------------------------ technician: notifications
 DF.route('/notices', async () => {
   DF.shell('notices'); const list = notices(); const prevSeen = feedSeen();
-  const icon = k => ({ submit: '📥', approve: '✅', return: '↩', received: '📨' })[k] || '🔔';
+  const icon = k => ({ submit: '📥', approve: '✅', return: '↩', received: '📨', final: '✅' })[k] || '🔔';
   const waiting = isSup() ? queue : [];
   const fl = (isSup() || isFiler()) ? feed.filter(e => isFiler() || e.kind !== 'submit' || !waiting.some(q => q.uid === e.uid && q.report_id === e.rid)).slice(0, 60) : [];
   const card = (inner) => `<div class="card" style="margin-bottom:12px"><div class="card-b flush">${inner}</div></div>`;
@@ -184,7 +192,7 @@ DF.route('/sv/user/:uid', async ({ uid }) => {
   let reps, people; try { [reps, people] = await Promise.all([C().sv.reports(uid), C().sv.people()]); } catch (e) { $('#page').innerHTML = `<div class="empty">${esc(errText(e))}</div>`; return; }
   const p = people.find(x => x.uid === uid) || {};
   const draw = f => { const list = reps.filter(r => !f || r.status === f);
-    $('#svList').innerHTML = list.length ? list.map(r => `<tr data-r="${r.id}"><td><b>${esc(DF.repNo(r))}</b><div class="xs muted">${esc(TYPE[r.type] || r.type)}</div></td><td class="small">${esc(r.inspection_date || '')}</td><td><span class="badge ${r.status}">${r.status}</span></td><td class="hide-m small">${fmtDate(r.updated_at, true)}</td></tr>`).join('') : '<tr><td colspan="4" class="empty">No reports</td></tr>';
+    $('#svList').innerHTML = list.length ? list.map(r => `<tr data-r="${r.id}"><td><b>${esc(DF.repNo(r))}</b><div class="xs muted">${esc(TYPE[r.type] || r.type)}</div></td><td class="small">${esc(r.inspection_date || '')}</td><td><span class="badge ${DF.stCls(r)}">${DF.stLbl(r)}</span></td><td class="hide-m small">${fmtDate(r.updated_at, true)}</td></tr>`).join('') : '<tr><td colspan="4" class="empty">No reports</td></tr>';
     $$('#svList tr[data-r]').forEach(tr => tr.onclick = () => DF.go(`/sv/report/${uid}/${tr.dataset.r}`)); };
   $('#page').innerHTML = `<div class="page-h"><div><a class="btn sm ghost" href="#/sv/users">${ic('back')} All users</a><h1>${esc(p.name || 'User')}</h1><div class="sub">${esc(p.email || '')} · ${reps.length} report(s)</div></div>
     <select class="inp right" id="svF" style="max-width:180px"><option value="">All statuses</option><option value="submitted">Waiting approval</option><option value="approved">Approved</option><option value="draft">Draft</option></select></div>
@@ -194,7 +202,7 @@ DF.route('/sv/user/:uid', async ({ uid }) => {
 
 // ------------------------------------------------------------------ supervisor: report library (every report of every account, by folder)
 const FOLDERS = [['ppm', 'PPM'], ['service', 'Service'], ['emergency', 'Emergency'], ['installation', 'Installation'], ['repair', 'Repair']];
-const hasSvc = r => { const v = (r.header || {}).service; return !!(v && Object.keys(v).length); };
+const hasSvc = r => { const v = (r.header || {}).service; return !!(v && Object.keys(v).length) && !DF.isSimple(r); };
 let libCache = null;
 DF.route('/sv/library', async ({ params }) => {
   if (!needSup()) return; DF.shell('sv_lib');
@@ -223,7 +231,7 @@ DF.route('/sv/library', async ({ params }) => {
       <select class="inp" name="m" style="width:auto"><option value="">All months</option>${months.map(m => `<option value="${m}" ${f.m === m ? 'selected' : ''}>${mName(m)}</option>`).join('')}</select>
       <select class="inp" name="s" style="width:auto"><option value="">All status</option>${['draft', 'submitted', 'approved'].map(x => `<option value="${x}" ${f.s === x ? 'selected' : ''}>${x[0].toUpperCase() + x.slice(1)}</option>`).join('')}</select>
       <input type="hidden" name="t" value="${f.t}"><button class="btn navy">Apply</button></form>
-    <div id="libList">${list.length ? list.map((r, i) => `<div class="lib-row" data-k="${i}"><div class="grow" style="min-width:0"><div class="row nowrap" style="gap:8px"><b class="ellipsis">${esc(num(r))}</b><span class="badge ${r.status}">${r.status}</span></div>
+    <div id="libList">${list.length ? list.map((r, i) => `<div class="lib-row" data-k="${i}"><div class="grow" style="min-width:0"><div class="row nowrap" style="gap:8px"><b class="ellipsis">${esc(num(r))}</b><span class="badge ${DF.stCls(r)}">${DF.stLbl(r)}</span></div>
         <div class="small ellipsis">${esc(r.site_name || '')}${f.t === 'service' && ((r.header || {}).service || {}).client ? ` · signed by ${esc(((r.header.service.client) || {}).name || 'client')}` : ''}</div>
         <div class="xs muted">${esc(r._maker)} · ${fmtDate(r.inspection_date)}${r.approved_by_name ? ` · approved by ${esc(r.approved_by_name)}` : ''}</div>${r.status !== 'draft' || r.submitted_once ? trackLbls(r) : ''}</div>
         <div class="row nowrap lib-act"><button class="btn sm" data-a="open">${ic('eye')}<span class="hide-m">Open</span></button><button class="btn sm" data-a="pdf">${ic('pdf')}<span class="hide-m">PDF</span></button><button class="btn sm" data-a="share">${ic('share')}<span class="hide-m">Share</span></button><button class="btn sm ghost" data-a="del" title="Delete">${ic('trash')}</button></div></div>`).join('')
@@ -247,7 +255,7 @@ DF.route('/sv/library', async ({ params }) => {
 const trackLbls = r => { const f = filing.get(r._uid + '_' + r.id) || {}; return `<div class="trk-l"><span class="tk ${f.printed ? 'on' : ''}">${f.printed ? '✓' : '☐'} ${L('Printed – hard copy saved', 'مطبوع – النسخة الورقية محفوظة')}</span><span class="tk ${f.sent ? 'on' : ''}">${f.sent ? '✓' : '☐'} ${L('Sent to client', 'أُرسل للعميل')}</span></div>`; };
 
 // ------------------------------------------------------------------ Report File (accountant): every submitted report, read only
-const stOf = r => r.status === 'approved' ? ['approved', L('Approved', 'معتمد')] : r.status === 'submitted' ? ['submitted', L('Waiting approval', 'بانتظار الاعتماد')] : ['returned', L('Returned for correction', 'أُعيد للتصحيح')];
+const stOf = r => r.status === 'approved' ? ['approved', L('Approved', 'معتمد')] : r.status === 'submitted' && r.type !== 'ppm' ? (r.correcting ? ['returned', L('Being corrected', 'قيد التصحيح')] : ['completed', L('Generated', 'نهائي')]) : r.status === 'submitted' ? ['submitted', L('Waiting approval', 'بانتظار الاعتماد')] : ['returned', L('Returned for correction', 'أُعيد للتصحيح')];
 const needFiler = () => { if (isFiler() || isSup()) return true; DF.shell('dashboard'); $('#page').innerHTML = `<div class="empty">${ic('shield')}<div>${L('This page is for the Report File account. Ask the administrator to give you the Report File role.', 'هذه الصفحة لحساب ملف التقارير. اطلب من المدير منحك صلاحية ملف التقارير.')}</div></div>`; return false; };
 async function rfLoad(force) {
   if (rfCache && !force) return rfCache;
@@ -301,7 +309,7 @@ DF.route('/rf', async ({ params }) => {
     && (!f.q || [DF.repNo(r), DF.Render.serviceNo(r), r.site_name, r.client_name].join(' ').toLowerCase().includes(f.q.toLowerCase())))
     .sort((a, b) => String(b.inspection_date || b.updated_at || '').localeCompare(String(a.inspection_date || a.updated_at || '')));
   const thisM = new Date().toISOString().slice(0, 7);
-  const k = { month: all.filter(r => String(r.inspection_date || r.updated_at || '').startsWith(thisM)).length, wait: all.filter(r => r.status === 'submitted').length, np: all.filter(r => !fk(r).printed).length, ns: all.filter(r => !fk(r).sent).length };
+  const k = { month: all.filter(r => String(r.inspection_date || r.updated_at || '').startsWith(thisM)).length, wait: all.filter(r => r.status === 'submitted' && r.type === 'ppm').length, np: all.filter(r => !fk(r).printed).length, ns: all.filter(r => !fk(r).sent).length };
   const link = o => '#/rf?' + new URLSearchParams(Object.entries({ ...f, ...o }).filter(([, v]) => v));
   const sel = new Set();
   $('#page').innerHTML = `<div class="page-h"><div><h1>${f.pr === '0' ? L('Not printed yet', 'لم يُطبع بعد') : f.se === '0' ? L('Not sent to client', 'لم يُرسل للعميل') : L('Report File', 'ملف التقارير')}</h1><div class="sub">${L('All submitted reports – open, download, print and send to the client', 'كل التقارير المُقدَّمة – فتح وتحميل وطباعة وإرسال للعميل')}</div></div><a class="btn right" href="${link({ reload: '1' })}" title="Refresh">${ic('refresh')}</a></div>
@@ -311,12 +319,12 @@ DF.route('/rf', async ({ params }) => {
       <div class="search grow" style="min-width:200px">${ic('search')}<input class="inp" name="q" placeholder="Search site, client or report no." value="${esc(f.q)}"></div>
       <select class="inp" name="c" style="width:auto;max-width:200px"><option value="">All clients</option>${clients.map(c => `<option ${f.c === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <select class="inp" name="m" style="width:auto"><option value="">All months</option>${months.map(m => `<option value="${m}" ${f.m === m ? 'selected' : ''}>${mName(m)}</option>`).join('')}</select>
-      <select class="inp" name="s" style="width:auto"><option value="">All status</option><option value="submitted" ${f.s === 'submitted' ? 'selected' : ''}>${L('Waiting approval', 'بانتظار الاعتماد')}</option><option value="approved" ${f.s === 'approved' ? 'selected' : ''}>${L('Approved', 'معتمد')}</option><option value="returned" ${f.s === 'returned' ? 'selected' : ''}>${L('Returned for correction', 'أُعيد للتصحيح')}</option></select>
+      <select class="inp" name="s" style="width:auto"><option value="">All status</option><option value="submitted" ${f.s === 'submitted' ? 'selected' : ''}>${L('Waiting approval', 'بانتظار الاعتماد')}</option><option value="approved" ${f.s === 'approved' ? 'selected' : ''}>${L('Approved', 'معتمد')}</option><option value="completed" ${f.s === 'completed' ? 'selected' : ''}>${L('Generated (no approval needed)', 'نهائي (لا يحتاج اعتماد)')}</option><option value="returned" ${f.s === 'returned' ? 'selected' : ''}>${L('Returned for correction', 'أُعيد للتصحيح')}</option></select>
       <input type="hidden" name="t" value="${f.t}">${f.pr ? `<input type="hidden" name="pr" value="${f.pr}">` : ''}${f.se ? `<input type="hidden" name="se" value="${f.se}">` : ''}<button class="btn navy">Apply</button></form>
     <div class="rf-bulk"><label class="row nowrap" style="gap:6px"><input type="checkbox" id="rfAll"> <span class="small">${L('Select all', 'تحديد الكل')}</span></label><span class="small muted" id="rfSelN"></span><span class="grow"></span>
       <button class="btn sm navy" id="rfZip">${ic('download')} ${L('Download ZIP', 'تحميل ZIP')}</button><button class="btn sm ok" id="rfMp">✓ ${L('Mark printed', 'تعليم كمطبوع')}</button><button class="btn sm ok" id="rfMs">✓ ${L('Mark sent to client', 'تعليم كمُرسل للعميل')}</button></div>
     <div id="rfList">${list.length ? list.map((r, i) => { const st = stOf(r), fl = fk(r); return `<div class="lib-row rf-row" data-k="${i}"><input type="checkbox" class="rf-cb" data-sel="${i}">
-      <div class="grow" style="min-width:0"><div class="row nowrap" style="gap:8px"><b class="ellipsis">${esc(rfNum(r, svc))}</b><span class="badge ${st[0] === 'returned' ? 'bad' : st[0]}">${st[1]}</span></div>
+      <div class="grow" style="min-width:0"><div class="row nowrap" style="gap:8px"><b class="ellipsis">${esc(rfNum(r, svc))}</b><span class="badge ${st[0] === 'returned' ? 'bad' : st[0] === 'completed' ? 'approved' : st[0]}">${st[1]}</span></div>
         <div class="small ellipsis">${esc(r.site_name || '')}${r.client_name ? ' · ' + esc(r.client_name) : ''}</div>
         <div class="xs muted">${esc(r._maker)} · ${fmtDate(r.inspection_date)}${r.approved_by_name && r.status === 'approved' ? ` · ${L('approved by', 'اعتمده')} ${esc(r.approved_by_name)}` : ''}</div>
         <div class="rf-tk"><button class="tk ${fl.printed ? 'on' : ''}" data-a="printed">${fl.printed ? '✓' : '☐'} ${L('Printed – hard copy saved', 'مطبوع – النسخة الورقية محفوظة')}</button><button class="tk ${fl.sent ? 'on' : ''}" data-a="sent">${fl.sent ? '✓' : '☐'} ${L('Sent to client', 'أُرسل للعميل')}</button></div></div>
@@ -356,7 +364,7 @@ DF.route('/rf/report/:uid/:id', async ({ uid, id, params }) => {
   const fl = () => filing.get(uid + '_' + rep.id) || {};
   const tkBtn = w => `<button class="tk ${fl()[w] ? 'on' : ''}" data-tk="${w}">${fl()[w] ? '✓' : '☐'} ${w === 'printed' ? L('Printed – hard copy saved', 'مطبوع – النسخة الورقية محفوظة') : L('Sent to client', 'أُرسل للعميل')}</button>`;
   $('#page').innerHTML = `<div class="rpt-toolbar no-print" style="margin:-20px -20px 0;border-radius:0;flex-wrap:wrap">
-    <a class="btn sm" href="#/rf${svcV ? '?t=service' : ''}">${ic('back')}</a><b class="grow ellipsis">${esc(svcV ? DF.Render.serviceNo(rep) : DF.repNo(rep))} · ${esc(rep.site_name || '')}<span class="xs muted"> · ${esc(r._maker)}</span></b><span class="badge ${st[0] === 'returned' ? 'bad' : st[0]}">${st[1]}</span>
+    <a class="btn sm" href="#/rf${svcV ? '?t=service' : ''}">${ic('back')}</a><b class="grow ellipsis">${esc(svcV ? DF.Render.serviceNo(rep) : DF.repNo(rep))} · ${esc(rep.site_name || '')}<span class="xs muted"> · ${esc(r._maker)}</span></b><span class="badge ${st[0] === 'returned' ? 'bad' : st[0] === 'completed' ? 'approved' : st[0]}">${st[1]}</span>
     <button class="btn sm" id="rPdf">${ic('pdf')}<span class="hide-m">PDF</span></button>${hasSvc(rep) ? `<button class="btn sm" id="rSvc">${ic('sign')}<span class="hide-m">${L('Service Report', 'تقرير الخدمة')}</span></button>` : ''}<button class="btn sm" id="rPrint">${ic('print')}<span class="hide-m">${L('Print', 'طباعة')}</span></button><button class="btn sm" id="rShare">${ic('share')}<span class="hide-m">${L('Share', 'مشاركة')}</span></button><button class="btn sm" id="rHist">${ic('hist')}<span class="hide-m">${L('History', 'السجل')}</span></button></div>
     <div class="card rf-tkbar"><div class="card-b row" style="gap:8px;flex-wrap:wrap"><span class="small muted">${L('Office record:', 'سجل المكتب:')}</span><span id="tkWrap">${tkBtn('printed')}${tkBtn('sent')}</span></div></div>
     <div class="rpt-bg" style="margin:0 -20px">${DF.Render.html(rep, rep.company, a => a.url)}</div>`;
@@ -387,10 +395,10 @@ DF.route('/sv/report/:uid/:id', async ({ uid, id, params }) => {
   if (!rep || rep.deleted) { C().sv.dropQueue(uid + '_' + id); $('#page').innerHTML = `<div class="empty">${ic('warn')}<div>This report was deleted by its owner.</div><a class="btn" href="${back}">${ic('back')} Back</a></div>`; return; }
   const p = (queue.find(q => q.uid === uid) || {});
   $('#page').innerHTML = `<div class="rpt-toolbar no-print" style="margin:-20px -20px 0;border-radius:0">
-    <a class="btn sm" href="${back}">${ic('back')}</a><b class="grow ellipsis">${esc(DF.repNo(rep))} · ${esc(rep.site_name || '')}<span class="xs muted"> · ${esc(p.tech_name || rep.created_by_name || '')}</span></b><span class="badge ${rep.status}">${rep.status}</span>
+    <a class="btn sm" href="${back}">${ic('back')}</a><b class="grow ellipsis">${esc(DF.repNo(rep))} · ${esc(rep.site_name || '')}<span class="xs muted"> · ${esc(p.tech_name || rep.created_by_name || '')}</span></b><span class="badge ${DF.stCls(rep)}">${DF.stLbl(rep)}</span>
     <button class="btn sm" id="sPdf">${ic('pdf')}<span class="hide-m">PDF</span></button>
-    ${rep.status !== 'draft' ? `<button class="btn sm" id="sRet">${ic('back')} Return</button>` : ''}
-    ${rep.status !== 'approved' ? `<button class="btn sm ok" id="sAp">${ic('check')} Approve</button>` : ''}</div>
+    ${rep.type === 'ppm' && rep.status !== 'draft' ? `<button class="btn sm" id="sRet">${ic('back')} Return</button>` : ''}
+    ${rep.type === 'ppm' && rep.status !== 'approved' ? `<button class="btn sm ok" id="sAp">${ic('check')} Approve</button>` : ''}</div>
     <div style="padding:12px 0 0">${DF.reviewBanner(rep)}</div>
     <div class="rpt-bg" style="margin:0 -20px">${DF.Render.html(rep, rep.company, a => a.url)}</div>`;
   const act = async (a, note) => { try { await C().sv.review(uid, rep.id, a, note); toast(a === 'approve' ? `Report ${DF.repNo(rep)} approved – the technician is notified` : `Report ${DF.repNo(rep)} returned to the technician`); DF.go(back.slice(1)); } catch (e) { toast(errText(e), 'err'); } };

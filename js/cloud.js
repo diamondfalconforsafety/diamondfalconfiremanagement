@@ -136,7 +136,7 @@ const C = DF.Cloud = {
   // my line in the supervisor's user list (written only when the numbers change)
   peopleStats(force) {
     const reps = [...mem.reports.values()].filter(r => !r.deleted && r.type !== 'checklist');
-    const v = { uid: user.uid, email: user.email, name: C.me().name, reports: reps.length, waiting: reps.filter(r => r.status === 'submitted').length, approved: reps.filter(r => r.status === 'approved').length };
+    const v = { uid: user.uid, email: user.email, name: C.me().name, reports: reps.length, waiting: reps.filter(r => r.status === 'submitted' && r.type === 'ppm').length, approved: reps.filter(r => r.status === 'approved').length };
     const k = JSON.stringify(v); if (!force && k === C._ps) return; C._ps = k;
     db.collection('people').doc(user.uid).set({ ...v, last_seen: nowSql() }, { merge: true }).catch(e => console.warn('people', e));
   },
@@ -148,17 +148,17 @@ const C = DF.Cloud = {
   // every start: my submitted reports are in the Approvals list, and nothing else of mine is
   async syncQueue(reps) {
     const snap = await db.collection('queue').where('uid', '==', user.uid).get();
-    const have = new Set(snap.docs.map(d => d.data().report_id)); const sub = new Set(reps.filter(r => r.status === 'submitted').map(r => r.id));
+    const have = new Set(snap.docs.map(d => d.data().report_id)); const sub = new Set(reps.filter(r => r.status === 'submitted' && r.type === 'ppm').map(r => r.id)); // only PPM reports wait for approval
     await Promise.all([...reps.filter(r => sub.has(r.id) && !have.has(r.id)).map(r => C.queue(r)), ...snap.docs.filter(d => !sub.has(d.data().report_id)).map(d => d.ref.delete())]);
   },
   unqueue(id) { return db.collection('queue').doc(user.uid + '_' + id).delete().catch(() => {}); },
   // one line in the event list read by the administrator and the Report File account (submitted / approved / returned)
   feedAdd(kind, ev) { const id = String(C.uid()); return db.collection('feed').doc(id).set(clean({ id, kind, at: nowSql(), ...ev })).catch(e => console.warn('feed', e)); },
   // technician pressed Submit: event for the administrator and Mr. Kamal, and a 'received' notice for the technician himself
-  submitted(r) {
+  submitted(r, again) {
     const s = mem.sites.get(r.site_id) || {}; const no = (DF.repNo ? DF.repNo({ ...r, site_name: s.name || r.site_name }) : r.report_no) || '';
-    C.feedAdd('submit', { uid: user.uid, rid: r.id, report_no: no, type: r.type, site_name: s.name || '', tech_name: C.me().name, by: C.me().name });
-    const nid = C.uid(); col('notices').doc(String(nid)).set({ id: nid, report_id: r.id, report_no: no, type: r.type, act: 'received', note: null, by: '', at: nowSql() }).catch(e => console.warn('notice', e));
+    C.feedAdd('submit', { uid: user.uid, rid: r.id, report_no: no, type: r.type, site_name: s.name || '', tech_name: C.me().name, by: C.me().name, ...(again ? { again: true } : {}) });
+    const nid = C.uid(); col('notices').doc(String(nid)).set({ id: nid, report_id: r.id, report_no: no, type: r.type, act: r.type === 'ppm' ? 'received' : 'final', note: null, by: '', at: nowSql() }).catch(e => console.warn('notice', e));
   },
   // ---- Report File account (accountant): read-only access to every submitted report, two ticks per report
   rf: {

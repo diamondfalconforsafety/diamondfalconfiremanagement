@@ -10,8 +10,15 @@ const SYS_OF = { fire_alarm: 'fire_alarm', alarm_panels: 'fire_alarm', fire_alar
   hose_reel: 'hose', emergency_light: 'emergency', stairwell: 'other' };
 const short = t => String(t || '').replace(/\s*(inspection report|inspection \/ checklist|inspection checklist|– detailed checklist.*|checklist \(general\)|portable)\s*/gi, ' ').replace(/\s+/g, ' ').trim();
 
+// systems named in an Emergency / Installation / Repair form
+const SYS_NAME = { 'fire alarm': 'fire_alarm', 'fire extinguishers': 'extinguishers', 'clean agent extinguishers': 'extinguishers', 'hose reels / cabinets': 'hose', 'fire pumps': 'pump', 'sprinkler system': 'sprinkler',
+  'fm-200 / fire-pro suppression': 'clean_agent', 'wet chemical': 'wet', 'hydrants': 'hydrant', 'emergency lighting': 'emergency', 'stairwell pressurization': 'other', 'other': 'other' };
+const formOf = rep => (rep.sections || []).find(s => s.mode === 'form') || null;
+const fv = (rep, k) => { const f = formOf(rep); return f && f.values ? f.values[k] : undefined; };
 function systemsOf(rep) {
   const set = new Set();
+  const named = [fv(rep, 'systems'), fv(rep, 'system_type'), fv(rep, 'system')].flat().filter(Boolean);
+  named.forEach(n => { const k = SYS_NAME[String(n).toLowerCase()]; if (k) set.add(k); });
   for (const s of rep.sections || []) {
     let k = SYS_OF[s.template];
     if (s.template === 'clean_agent') k = (s.rows || []).some(r => /wet|ansul|kitchen/i.test(r.type || '')) ? 'wet' : 'clean_agent';
@@ -26,11 +33,18 @@ function renderedText(rep, systems) {
   const what = { ppm: 'Planned Preventive Maintenance (PPM)', emergency: 'an emergency call-out', installation: 'installation work', repair: 'repair work' }[rep.type] || 'inspection';
   const defs = rep.defects || [];
   let t = `Site visited for ${what} of the ${list}.`;
+  // Emergency / Installation / Repair: the work written in the form
+  const parts = { emergency: [['Problem reported', 'problem'], ['Findings', 'findings'], ['Action taken', 'action'], ['Status after visit', 'system_status']],
+    installation: [['Scope of work', 'scope'], ['Work carried out', 'work_done'], ['Installation status', 'status']], repair: [['Fault', 'fault'], ['Repair performed', 'repair_done'], ['Test after repair', 'test_result'], ['Equipment status', 'status']] }[rep.type] || [];
+  const lines = parts.map(([l, k]) => { const v = fv(rep, k); return v ? `${l}: ${String(v).trim()}` : ''; }).filter(Boolean);
+  if (lines.length) t += '\n' + lines.join('\n');
   if (defs.length) t += `\nDuring the inspection, the following issues were identified:\n` + defs.map((d, i) => `${i + 1}. ${short(d.section)}: ${d.item} – ${d.issue}${d.remarks ? ' (' + d.remarks + ')' : ''}`).join('\n');
   else if (rep.type === 'ppm') t += '\nAll inspected systems were found in normal working condition.';
   return t;
 }
-const partsOf = rep => (rep.defects || []).map(d => ({ item: `${d.item} – ${d.issue}`, qty: '1', remarks: d.remarks || 'Need replacement / repair' }));
+const partsOf = rep => { const f = formOf(rep); const ln = (f && f.lines) || {};
+  const used = [...(ln.materials || []), ...(ln.equipment || [])].filter(x => x && x.item).map(x => ({ item: [x.item, x.model].filter(Boolean).join(' – '), qty: String(x.qty || '1'), remarks: x.remarks || x.location || (ln.equipment ? 'Installed' : 'Used') }));
+  return [...used, ...(rep.defects || []).map(d => ({ item: `${d.item} – ${d.issue}`, qty: '1', remarks: d.remarks || 'Need replacement / repair' }))]; };
 const R = () => DF.Render;
 
 DF.Service = {
@@ -38,7 +52,7 @@ DF.Service = {
     const h = rep.header || {}; const systems = systemsOf(rep);
     return { customer: h.client_name || rep.client_name || '', site: rep.site_name || '', location: h.site_location || [rep.site_address, rep.site_city].filter(Boolean).join(', '),
       date: rep.inspection_date || h.inspection_date || '', time_in: '', time_out: '', systems, activities: rep.type === 'ppm' ? ['ppm', 'inspection'] : [rep.type].filter(Boolean),
-      rendered: renderedText(rep, systems), parts: partsOf(rep), df: { name: (S.me || {}).name || '' }, client: {} };
+      rendered: DF.isSimple(rep) ? '' : renderedText(rep, systems), parts: DF.isSimple(rep) ? [] : partsOf(rep), df: { name: (S.me || {}).name || '', position: (S.me || {}).job_title || '' }, client: {} };
   },
   data(rep) { const d = DF.Service.defaults(rep); const sv = (rep.header || {}).service || {}; return { ...d, ...sv, df: { ...d.df, ...(sv.df || {}) }, client: { ...(sv.client || {}) } }; },
   renderedText, partsOf, systemsOf,
@@ -47,6 +61,7 @@ DF.Service = {
 // ------------------------------------------------------------------ screen
 DF.route('/report/:id/service', async ({ id }) => {
   const rep = await api('GET', '/api/reports/' + id);
+  if (DF.isSimple(rep)) return DF.go('/report/' + id); // a simple Emergency / Installation / Repair report is itself the Service / Work Completion Report
   const base = JSON.parse(JSON.stringify({ header: rep.header, sections: rep.sections }));
   const sv = DF.Service.data(rep);
   const page = $('#page');

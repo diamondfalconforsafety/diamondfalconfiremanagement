@@ -156,7 +156,7 @@ DF.route('/new/:type', async ({ type, params }) => {
           }
           if (!added) sections.push(newSection(tpl));
         }
-      } else if (formTpl) sections = [newSection(formTpl)];
+      } else if (formTpl && !DF.SIMPLE_TYPES.includes(type)) sections = [newSection(formTpl)]; // Emergency / Installation / Repair: simple one-page report, no long form
       const rep = { type, site_id: +site_id, title: title || null, header, sections, status: 'draft', version: 1, attachments: [], can: { edit: true, share: can('reports.share'), approve: can('reports.approve'), delete: can('reports.delete') } };
       try { const saved = await api('POST', '/api/reports', { type, site_id: +site_id, title: rep.title, header, sections }); Object.assign(rep, saved, { attachments: [], can: rep.can }); toast(`Report ${saved.report_no} created`); DF.go('/report/' + saved.id); }
       catch (err) {
@@ -171,7 +171,7 @@ DF.route('/new/:type', async ({ type, params }) => {
 }, { nav: 'ppm', perm: ['reports.create'] });
 
 // ---- open editor
-DF.route('/report/:id', async ({ id }) => {
+DF.route('/report/:id', async ({ id, params }) => {
   let rep;
   if (id.startsWith('local-')) { const d = JSON.parse(localStorage.getItem('dfs_draft:' + id) || 'null'); if (!d) { toast('This offline report was already synced', 'warn'); return DF.go('/reports/all'); } rep = d.rep; }
   else {
@@ -189,6 +189,7 @@ DF.route('/report/:id', async ({ id }) => {
   if (rep.type === 'checklist' && DF.Local && DF.Local.upDefs && DF.Local.upDefs(rep.sections)) setTimeout(() => { if (Ed.rep === rep) markDirty(); }, 0);
   DF.setLeaveGuard(async () => { if (Ed.dirty && Ed.rep.id) { await save({ silent: true }); if (!Ed.dirty) return true; } return !Ed.dirty || await confirmDlg('You have unsaved changes. Leave without saving? (A copy is kept on this device.)', { ok: 'Leave', danger: true }); });
   renderEditor();
+  if (params && params.get('gen') === '1') setTimeout(() => { const b = document.getElementById('subBtn'); if (b) b.click(); }, 400); // 'Generate' pressed on the preview page
   // cabinets imported earlier without a number get one now (FHC-01, FHC-02… after the highest number already used)
   if (Ed.rep.status !== 'approved') { let added = 0;
     for (const sec of Ed.rep.sections || []) if (sec.template === 'hose_reel' && sec.mode === 'table') for (const r of sec.rows || []) if (!String(r.ref || '').trim()) { r.ref = nextRef(sec); added++; }
@@ -197,6 +198,11 @@ DF.route('/report/:id', async ({ id }) => {
 
 function renderEditor() {
   const r = Ed.rep; const CL = r.type === 'checklist';
+  if (DF.isSimple(r)) { // Emergency / Installation / Repair: one simple page in the Service / Work Completion Report format
+    $('#page').innerHTML = `<div class="ed-bar" id="edbar"></div>${DF.reviewBanner ? DF.reviewBanner(r) : ''}<div id="simpleBody"></div><div class="card sec-card" id="photoCard"></div>
+      ${r.id ? `<div class="small muted" style="text-align:center;padding:10px">Created ${fmtDate(r.created_at, true)} by ${esc(r.created_by_name || '')}</div>` : ''}`;
+    renderBar(); renderSimple(); renderPhotos(); $('#photoCard .ttl').textContent = 'Photos (optional)'; return;
+  }
   $('#page').innerHTML = `<div class="ed-bar" id="edbar"></div>${DF.reviewBanner ? DF.reviewBanner(r) : ''}
     ${CL ? `<div class="alert info cl-note">${ic('tpl')}<div><b>Site checklist – ${esc(r.site_name || '')}</b><div class="small">This is the site's equipment list only – no results are entered here. Add, change or remove equipment here. To inspect, tap “Start this month's report” and tick OK / not OK in the report.</div><div class="xs" style="margin-top:6px"><span>Made by</span> <b class="no-tr">${esc(r.header.made_by || r.created_by_name || '')}</b>${r.header.made_by ? ` · <span>received by</span> <b class="no-tr">${esc(r.created_by_name || '')}</b>` : ''}${r.updated_by_name && r.updated_by_name !== r.created_by_name ? ` · <span>last change by</span> <b class="no-tr">${esc(r.updated_by_name)}</b>` : ''}${!window.DF_LOCAL || window.DF_CLOUD ? ' · <span>shared with your whole team</span>' : ''}</div>
       <div class="row" style="margin-top:10px"><button class="btn primary lg" id="startBtn2">${ic('copy')} <span>Start this month's report</span></button><button class="btn lg" id="shareCl">${ic('share')} <span>Share checklist</span></button><button class="btn lg" id="impBtn2">${ic('upload')} <span>Import old report (PDF)</span></button></div></div></div>` : ''}
@@ -216,6 +222,43 @@ function renderEditor() {
   if ($('#scanAny')) $('#scanAny').onclick = () => DF.Scanner.open(code => scanIntoReport(code));
 }
 
+// ------------------------------------------------------------------ simple Emergency / Installation / Repair report
+function renderSimple() {
+  const r = Ed.rep; const h = r.header = r.header || {};
+  if (!h.service || !Object.keys(h.service).length) { h.service = DF.Service.data(r); markDirty(); }
+  const sv = h.service; ['systems', 'activities', 'parts'].forEach(k => { if (!Array.isArray(sv[k])) sv[k] = []; }); if (!sv.activities.includes(r.type)) sv.activities.push(r.type);
+  const R2 = DF.Render; const AR = window.DF_LANG === 'ar';
+  const nm = ([, en, ar]) => AR ? ar : (en.charAt(0) + en.slice(1).toLowerCase()).replace('fm-200', 'FM-200');
+  const sigBox = (k, label) => { const s = sv[k] || {}; return `<div class="sig-box"><div class="row"><b class="small grow">${esc(label)}</b><button class="btn sm ${s.img ? '' : 'primary'}" data-ssig="${k}">${ic('sign')} ${s.img ? 'Re-sign' : 'Sign'}</button></div>
+    ${s.img ? `<img src="${s.img}" alt="signature"><div class="small"><b>${esc(s.name || '')}</b>${s.position ? ' · ' + esc(s.position) : ''}</div>` : `<div class="small muted" style="margin-top:8px">Not signed yet${s.name ? ' – ' + esc(s.name) : ''}</div>`}</div>`; };
+  const el = $('#simpleBody');
+  const draw = () => {
+    el.innerHTML = `<div class="card"><div class="card-h"><span class="ttl">Visit details</span></div><div class="card-b grid g2">
+        <div class="field"><label class="f">Customer name</label><input class="inp" data-sv="customer" value="${esc(sv.customer || '')}"></div>
+        <div class="field"><label class="f">Site name</label><input class="inp" data-sv="site" value="${esc(sv.site || '')}"></div>
+        <div class="field"><label class="f">Location</label><input class="inp" data-sv="location" value="${esc(sv.location || '')}"></div>
+        <div class="field"><label class="f">Date</label><input class="inp" type="date" data-sv="date" value="${esc(sv.date || '')}"></div>
+        <div class="field"><label class="f">Time in</label><div class="row nowrap"><input class="inp" type="time" data-sv="time_in" value="${esc(sv.time_in || '')}"><button class="btn sm" data-now="time_in">Now</button></div></div>
+        <div class="field"><label class="f">Time out</label><div class="row nowrap"><input class="inp" type="time" data-sv="time_out" value="${esc(sv.time_out || '')}"><button class="btn sm" data-now="time_out">Now</button></div></div></div></div>
+      <div class="card"><div class="card-h"><span class="ttl">Type of system</span></div><div class="card-b sv-chips">${R2.SERVICE_SYSTEMS.map(x => `<label class="sv-chip ${sv.systems.includes(x[0]) ? 'on' : ''}"><input type="checkbox" data-ssys="${x[0]}" ${sv.systems.includes(x[0]) ? 'checked' : ''}><span class="no-tr">${esc(nm(x))}</span></label>`).join('')}</div>
+        <div class="card-b small muted" style="padding-top:0">Type of activity: <b>${esc(nm(R2.SERVICE_ACTIVITIES.find(a => a[0] === r.type) || ['', r.type, r.type]))} ✓</b></div></div>
+      <div class="card"><div class="card-h"><span class="ttl">Services rendered</span><span class="small muted no-tr">الخدمات المقدمة</span></div><div class="card-b"><textarea class="inp" id="svText" rows="8" dir="auto" placeholder="What was done on this visit – e.g. Replaced damaged smoke detector, panel reset and tested.">${esc(sv.rendered || '')}</textarea><div class="simple-hint">Write in English, Arabic or both.</div></div></div>
+      <div class="card"><div class="card-h"><span class="ttl">Spare parts used / required (optional)</span></div><div class="card-b stack" id="svParts">${sv.parts.map((p, i) => `<div class="sv-part" data-p="${i}"><input class="inp" data-pf="item" placeholder="Part / material" value="${esc(p.item || '')}"><input class="inp" data-pf="qty" placeholder="Qty" value="${esc(p.qty || '')}" inputmode="numeric"><input class="inp" data-pf="remarks" placeholder="Remarks – e.g. Replaced" value="${esc(p.remarks || '')}"><button class="btn ghost icon sm" data-pdel="${i}" title="Remove">${ic('trash')}</button></div>`).join('')}<button class="btn" id="svAddPart">${ic('plus')} Add part</button></div></div>
+      <div class="card"><div class="card-h"><span class="ttl">Signatures</span><span class="small muted">Sign on the screen with a finger</span></div><div class="card-b grid g2">${sigBox('df', 'Diamond Falcon representative')}${sigBox('client', 'Client representative')}</div></div>`;
+    $$('[data-sv]', el).forEach(i => i.oninput = i.onchange = () => { sv[i.dataset.sv] = i.value; if (i.dataset.sv === 'date') { h.inspection_date = i.value; } markDirty(); });
+    $$('[data-now]', el).forEach(b => b.onclick = () => { const d = new Date(); const v = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; sv[b.dataset.now] = v; $(`[data-sv=${b.dataset.now}]`, el).value = v; markDirty(); });
+    $$('[data-ssys]', el).forEach(cb => cb.onchange = () => { const k = cb.dataset.ssys; sv.systems = cb.checked ? [...new Set([...sv.systems, k])] : sv.systems.filter(x => x !== k); cb.closest('.sv-chip').classList.toggle('on', cb.checked); markDirty(); });
+    $('#svText', el).oninput = e => { sv.rendered = e.target.value; markDirty(); };
+    $('#svAddPart', el).onclick = () => { sv.parts.push({ item: '', qty: '1', remarks: '' }); markDirty(); draw(); setTimeout(() => { const l = $$('.sv-part [data-pf=item]', el).pop(); if (l) l.focus(); }, 30); };
+    $('#svParts', el).oninput = e => { const p = e.target.closest('[data-p]'); if (!p || !e.target.dataset.pf) return; sv.parts[+p.dataset.p][e.target.dataset.pf] = e.target.value; markDirty(); };
+    $$('[data-pdel]', el).forEach(b => b.onclick = () => { sv.parts.splice(+b.dataset.pdel, 1); markDirty(); draw(); });
+    $$('[data-ssig]', el).forEach(b => b.onclick = async () => { const k = b.dataset.ssig; const cur = sv[k] || {};
+      const s = await DF.signPad({ title: k === 'df' ? 'Diamond Falcon representative' : 'Client representative', name: cur.name || (k === 'df' ? (S.me || {}).name || '' : ''), position: cur.position || (k === 'df' ? (S.me || {}).job_title || '' : ''), positionLabel: k === 'df' ? 'Position' : 'Position / company' });
+      if (!s) return; sv[k] = s; markDirty(); draw(); });
+  };
+  draw();
+}
+
 function renderBar() {
   const r = Ed.rep; const el = $('#edbar'); if (!el) return;
   if (r.type === 'checklist') {
@@ -233,13 +276,13 @@ function renderBar() {
   }
   const defects = r.sections.reduce((a, s) => a + sectionDefects(s), 0);
   el.innerHTML = `<a class="btn ghost icon" href="#/reports/${r.type}" title="Back">${ic('back')}</a>
-    <div class="grow" style="min-width:0;flex-basis:100px"><div class="row nowrap" style="gap:6px"><b class="ellipsis">${esc(DF.repNo(r) || "New report")}</b><span class="badge ${r.status}">${r.status}</span>${r.localId && !r.id ? '<span class="badge pending">offline</span>' : ''}</div>
+    <div class="grow" style="min-width:0;flex-basis:100px"><div class="row nowrap" style="gap:6px"><b class="ellipsis">${esc(DF.repNo(r) || "New report")}</b><span class="badge ${DF.stCls(r)}">${DF.stLbl(r)}</span>${r.localId && !r.id ? '<span class="badge pending">offline</span>' : ''}</div>
     <div class="xs muted ellipsis"><span id="saveState">${Ed.dirty ? 'Unsaved changes' : 'All changes saved'}</span> · ${defects ? `<b style="color:var(--bad)">${defects} deficienc${defects > 1 ? 'ies' : 'y'}</b>` : 'no deficiencies'}</div></div>
     <span id="editors" class="badge active hidden" title="Also working on this report"></span>
     <button class="btn ${Ed.dirty ? 'primary' : ''}" id="saveBtn">${ic('save')}<span class="hide-m">Save</span></button>
     <button class="btn" id="pvBtn" title="Preview">${ic('eye')}<span class="hide-m">Preview</span></button>
-    ${r.status === 'draft' ? `<button class="btn navy" id="subBtn">${ic('send')}<span class="hide-m">Submit</span></button>` : ''}
-    ${r.status === 'submitted' && r.can.approve ? `<button class="btn ok" id="apBtn">${ic('check')}<span class="hide-m">Approve</span></button>` : ''}
+    ${r.status === 'draft' || (r.type !== 'ppm' && r.correcting) ? (r.type === 'ppm' ? `<button class="btn navy" id="subBtn">${ic('send')}<span class="hide-m">Submit</span></button>` : `<button class="btn ok" id="subBtn">${ic('check')}<span class="hide-m">Generate report</span></button>`) : ''}
+    ${r.status === 'submitted' && r.can.approve && r.type === 'ppm' ? `<button class="btn ok" id="apBtn">${ic('check')}<span class="hide-m">Approve</span></button>` : ''}
     <button class="btn icon" id="moreBtn" title="More actions">${ic('more')}</button>`;
   $('#saveBtn').onclick = () => save();
   $('#pvBtn').onclick = async () => { if (await ensureSaved()) DF.go(`/report/${Ed.rep.id}/view`); };
@@ -256,10 +299,12 @@ function renderBar() {
 const SUBMIT_TO = 'Mohamed Samy (Administrator)', SUBMIT_TO_AR = 'محمد سامي (المدير)';
 function unansweredItems(r) {
   const out = [];
+  if (DF.isSimple(r)) { const sv = (r.header || {}).service || {}; if (!String(sv.rendered || '').trim()) out.push(window.DF_LANG === 'ar' ? 'الخدمات المقدمة' : 'Services rendered'); if (!(sv.systems || []).length) out.push(window.DF_LANG === 'ar' ? 'نوع النظام' : 'Type of system'); return out; }
   (r.sections || []).forEach(sec => { const t = sec.title || (sec.def && sec.def.name) || '';
     if (sec.mode === 'checklist') (sec.def.items || []).forEach((it, i) => { const a = sec.answers[it.id] || {};
       const rd = it.readings && it.readings.length && it.readings.every(k => String((a.readings || {})[k.key || k] || '').trim());
       if (!a.value && !rd) out.push(`${t} – ${i + 1}. ${it.text || it.label || ''}`); });
+    else if (sec.mode === 'form') (((sec.def || {}).groups) || []).forEach(g => (g.fields || []).forEach(f => { const v = (sec.values || {})[f.key]; if (v == null || v === '' || (Array.isArray(v) && !v.length)) out.push(`${g.title || t} – ${f.label || f.key}`); }));
     else if (sec.mode === 'table') { const checks = (sec.def.columns || []).filter(c => c.type === 'check');
       (sec.rows || []).forEach((row, i) => { if (checks.length && !checks.every(c => row[c.key])) out.push(`${t} – ${row.code || row.name || row.location || 'row ' + (i + 1)}`); }); } });
   return out;
@@ -283,13 +328,20 @@ async function submitDlg(r) {
     tick: 'I have checked the report', send: 'Submit', cancel: 'Cancel',
     wait: 'You cannot submit yet: some changes are still on this phone waiting for internet. The report is safe on this phone and uploads by itself when the internet is back – then submit.', to2: SUBMIT_TO
   };
+  // Emergency / Installation / Repair: no approval – Generate makes the report final
+  if (r.type !== 'ppm') Object.assign(T, ar ? { title: 'إنشاء التقرير النهائي', lock: 'لا يحتاج هذا التقرير اعتماداً: يُحفظ كتقرير نهائي ويظهر فوراً لدى المدير وملف التقارير (المحاسب). بعد الإنشاء يُقفل التقرير – استخدم «تصحيح» إذا لزم تغيير شيء.', to: 'سيتم إرسال هذا التقرير إلى', to2: SUBMIT_TO_AR + ' + ملف التقارير',
+      check: 'راجع المعاينة قبل الإنشاء: هذا ما سيستلمه العميل والمكتب.', pv: 'معاينة التقرير', tick: 'لقد راجعت المعاينة', send: 'إنشاء', sigOk: 'وقّع العميل تقرير الخدمة', sigNo: 'لم يوقّع العميل تقرير الخدمة بعد (اختياري)',
+      wait: 'لا يمكن الإنشاء الآن: بعض التغييرات ما زالت على الهاتف بانتظار الإنترنت. التقرير محفوظ بأمان على هذا الهاتف وسيُرفع تلقائياً عند عودة الإنترنت.' }
+    : { title: 'Generate the final report', lock: 'No approval needed: this report is saved as final and appears at once for the administrator and the Report File (accountant). After Generate it is locked – use “Correct” if something must change.', to: 'This report will be sent to', to2: SUBMIT_TO + ' + Report File',
+      check: 'Check the preview before you generate: this is what the client and the office will get.', pv: 'Preview the report', tick: 'I have checked the preview', send: 'Generate', sigOk: 'Client signed the Service Report', sigNo: 'Client has not signed the Service Report yet (optional)',
+      wait: 'You cannot generate yet: some changes are still on this phone waiting for internet. The report is safe on this phone and uploads by itself when the internet is back.' });
   const un = unansweredItems(r), defs = r.sections.reduce((a, s) => a + sectionDefects(s), 0);
   const photos = (r.attachments || []).filter(a => /^image/.test(a.mime || '')).length;
   const pendCount = async () => { let n = 0; try { if (window.DF_CLOUD && DF.Cloud && DF.Cloud.pendingCount) n = await DF.Cloud.pendingCount(); } catch {} return n + ((Ed.pendingPhotos || []).length); };
   const li = (ok, txt, extra = '') => `<div class="sd-li ${ok ? 'ok' : 'bad'}"><span>${ok ? '✓' : '!'}</span><div>${txt}${extra}</div></div>`;
   return new Promise(res => {
     let done = false, pend = 0, timer = null;
-    const m = modal({ title: T.title, cls: 'submit-dlg', body: '', foot: `<button class="btn" data-close>${T.cancel}</button><button class="btn navy" id="sdGo" disabled>${ic('send')} ${T.send}</button>`,
+    const m = modal({ title: T.title, cls: 'submit-dlg', body: '', foot: `<button class="btn" data-close>${T.cancel}</button><button class="btn ${r.type === 'ppm' ? 'navy' : 'ok'}" id="sdGo" disabled>${ic(r.type === 'ppm' ? 'send' : 'check')} ${T.send}</button>`,
       onClose: () => { clearInterval(timer); if (!done) res(false); } });
     m.el.querySelector('.modal').setAttribute('dir', ar ? 'rtl' : 'ltr');
     const draw = () => {
@@ -300,6 +352,7 @@ async function submitDlg(r) {
         ${li(!pend, pend ? T.pendBad(pend) : T.pendOk)}
         ${li(!un.length, un.length ? T.unBad(un.length) : T.unOk, un.length ? `<ul class="sd-un" dir="ltr">${un.slice(0, 8).map(x => `<li>${esc(x)}</li>`).join('')}${un.length > 8 ? `<li class="muted">${T.more(un.length - 8)}</li>` : ''}</ul>` : '')}
         ${li(true, T.ph(photos), (Ed.pendingPhotos || []).length ? T.phPend(Ed.pendingPhotos.length) : '')}
+        ${r.type !== 'ppm' ? li(!!((((r.header || {}).service || {}).client || {}).img), (((r.header || {}).service || {}).client || {}).img ? T.sigOk : T.sigNo) : ''}
         ${li(!defs, T.def(defs))}
         ${pend ? `<div class="sd-block" id="sdWait">${T.wait}</div>` : ''}
         <label class="sd-tick"><input type="checkbox" id="sdTick" ${m._tick ? 'checked' : ''} ${pend ? 'disabled' : ''}> <b>${T.tick}</b></label>`;
@@ -314,7 +367,7 @@ async function submitDlg(r) {
 }
 DF.submitDlg = submitDlg; DF.unansweredItems = unansweredItems;
 async function statusAction(act, body = {}) {
-  try { const rep = await api('POST', `/api/reports/${Ed.rep.id}/${act}`, body); Object.assign(Ed.rep, { status: rep.status, version: rep.version, updated_at: rep.updated_at }); toast({ submit: 'Report submitted for approval', approve: 'Report approved', return: 'Report returned to draft' }[act]); renderBar(); }
+  try { const rep = await api('POST', `/api/reports/${Ed.rep.id}/${act}`, body); Object.assign(Ed.rep, { status: rep.status, version: rep.version, updated_at: rep.updated_at }); toast({ submit: Ed.rep.type === 'ppm' ? 'Report submitted for approval' : 'Report generated – sent to the administrator and the Report File (no approval needed)', approve: 'Report approved', return: 'Report returned to draft' }[act]); renderBar(); }
   catch (e) { toast(e.message, 'err'); }
 }
 async function ensureSaved() {
@@ -347,10 +400,10 @@ function moreMenu() {
     }); return;
   }
   const items = [
-    r.type !== 'checklist' && ['service', 'Service Report (customer signs on site)', 'sign'], ['pdf', 'Download PDF', 'pdf'], !window.DF_ART && ['print', 'Print', 'print'],
+    r.type !== 'checklist' && !DF.isSimple(r) && ['service', 'Service Report (customer signs on site)', 'sign'], ['pdf', 'Download PDF', 'pdf'], !window.DF_ART && ['print', 'Print', 'print'],
     r.can.share && ['share', window.DF_LOCAL ? 'Share PDF (WhatsApp, email…)' : 'Share secure link / send PDF', 'share'], r.can.share && !window.DF_LOCAL && ['forward', 'Forward to a colleague', 'send'],
     ['next', 'Start next inspection from this report', 'copy'], r.type === 'ppm' && ['tochk', 'Save as the site checklist', 'tpl'], ['history', 'Report history & versions', 'hist'],
-    r.status !== 'draft' && r.can.approve && ['return', 'Return to draft (for correction)', 'back'],
+    r.status !== 'draft' && r.can.approve && (r.type === 'ppm' || !window.DF_OPEN) && ['return', 'Return to draft (for correction)', 'back'],
     r.can.delete && !(window.DF_OPEN && r.status !== 'draft' && !(DF.Cloud && DF.Cloud.sup)) && ['delete', 'Delete report', 'trash'],
   ].filter(Boolean);
   const m = modal({ title: 'Report actions', body: `<div class="stack">${items.map(i => `<button class="btn block ${i[0] === 'delete' ? 'danger' : ''}" style="justify-content:flex-start" data-a="${i[0]}">${ic(i[2])} ${i[1]}</button>`).join('')}</div>`, foot: false });

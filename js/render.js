@@ -36,12 +36,11 @@ function infoRows(rep) {
     ['Inspector / Engineer', h.engineer || '', 'Last change by', rep.updated_by_name || ''],
   ];
   return [
-    ['Project / Site', rep.site_name || '', 'Report No.', rep.type === 'ppm' ? DF.repNo(rep) : `${rep.report_no || ''}  (v${rep.version || 1} · ${(rep.status || '').toUpperCase()})`],
+    ['Project / Site', rep.site_name || '', 'Report No.', DF.repNo(rep)],
     ['Site Location', h.site_location || [rep.site_address, rep.site_city].filter(Boolean).join(', '), rep.type === 'ppm' ? 'Inspection Date' : 'Report Date', fmtDate(h.inspection_date)],
     ['Client / Company', h.client_name || rep.client_name || '', rep.type === 'ppm' ? 'Frequency' : 'Report Type', rep.type === 'ppm' ? '__FREQ__' : TYPE_LABEL[rep.type]],
     ...(rep.type === 'ppm' ? [['Inspector / Engineer', h.engineer || h.inspector || '', 'Technician-1', h.technician1 || ''], ['', '', 'Technician-2', h.technician2 || '']]
-      : [['Inspector / Engineer', h.engineer || h.inspector || '', 'Prepared by', (rep.created_by_name || '') + (rep.approved_by_name ? ` · Approved by ${rep.approved_by_name}` : '')],
-         ['Technician-1', h.technician1 || '', 'Technician-2', h.technician2 || '']]),
+      : [['Inspector / Engineer', h.engineer || h.inspector || '', 'Technician-1', h.technician1 || ''], ['', '', 'Technician-2', h.technician2 || '']]),
   ];
 }
 // customer signature on the PPM report: signed here, taken from the signed Service Report, or not required
@@ -63,7 +62,27 @@ function defectsOf(rep) {
 }
 
 // ------------------------------------------------------------------ HTML report
+// Emergency / Installation / Repair in the simple format: the page is the Service / Work Completion Report itself
+function simpleHtml(rep, company, photoSrc) {
+  const c = company || {}; const sv = DF.Service.data(rep); const ARX = /[\u0600-\u06FF]/;
+  const tick = on => `<span class="sv-tk ${on ? 'on' : ''}">${on ? '✓' : ''}</span>`;
+  const txt = String(sv.rendered || '').split('\n').map(l => `<div ${ARX.test(l) ? 'dir="rtl" style="text-align:right"' : ''}>${esc(l) || '&nbsp;'}</div>`).join('');
+  const sig = (s, en, ar) => `<td style="width:50%;vertical-align:top"><div class="row" style="justify-content:space-between"><b>${en}</b><b>${ar}</b></div><div>NAME: <b>${esc(s.name || '')}</b>${s.position ? ` <span class="xs">${esc(s.position)}</span>` : ''}</div>${s.img ? `<img src="${s.img}" style="height:44px">` : '<div style="height:44px"></div>'}<div class="xs">${s.date ? fmtDate(s.date, true) : ''}</div></td>`;
+  const photos = (rep.attachments || []).filter(a => /^image/.test(a.mime || ''));
+  const SYS = R.SERVICE_SYSTEMS;
+  return `<div class="rpt portrait sv-rpt"><div class="rpt-head"><img class="lg" src="${esc(c.logo_url || 'img/logo.png')}" alt="">${c.logo_file ? '' : '<img class="nb" src="img/name-block.png" alt="" style="height:34px;margin-left:auto">'}</div>
+    <div class="rpt-title sv-title"><span>SERVICE / WORK COMPLETION REPORT</span><span>تقرير زيارة</span></div>
+    <table class="info sv-info"><tbody>${[['CUSTOMER NAME', sv.customer, 'اسم العميل'], ['SITE NAME', sv.site, 'اسم الموقع'], ['LOCATION', sv.location, 'موقع الزيارة'], ['DATE', fmtDate(sv.date), 'التاريخ'], ['VISIT PERIOD', [sv.time_in, sv.time_out].filter(Boolean).join('  to  '), 'وقت الزيارة'], ['REPORT NO.', DF.repNo(rep), 'رقم التقرير']]
+      .map(([en, v, ar]) => `<tr><td class="k">${en}</td><td><b>${esc(String(v || '').toUpperCase())}</b></td><td class="k" style="text-align:right">${ar}</td></tr>`).join('')}</tbody></table>
+    <div class="sv-box"><div class="sv-lbl">TYPE OF SYSTEM COVERED · نوع النظام</div><div class="sv-sys">${SYS.map(x => `<div>${tick(sv.systems.includes(x[0]))} <span>${x[1]}</span> <span class="ar">${x[2]}</span></div>`).join('')}</div></div>
+    <div class="sv-box"><div class="sv-lbl">TYPE OF ACTIVITY · نوع النشاط</div><div class="sv-act">${R.SERVICE_ACTIVITIES.map(([k, en, ar]) => `<div>${tick(sv.activities.includes(k))} ${en} <span class="ar">${ar}</span></div>`).join('')}</div></div>
+    <div class="sec-title"><span>SERVICES RENDERED</span><span>الخدمات المقدمة</span></div><div class="sv-text">${txt}</div>
+    <table><thead><tr><th>Sr.</th><th>DEFECTIVE / SPARE PARTS · القطع</th><th>QTY · الكمية</th><th>REMARKS · ملاحظات</th></tr></thead><tbody>${(sv.parts || []).filter(p => p.item).map((p, i) => `<tr><td class="c">${i + 1}</td><td>${esc(p.item)}</td><td class="c">${esc(p.qty || '')}</td><td>${esc(p.remarks || '')}</td></tr>`).join('') || '<tr><td></td><td>No defective or spare parts required.</td><td></td><td></td></tr>'}</tbody></table>
+    <table><tbody><tr>${sig(sv.df || {}, 'DIAMOND FALCON REPRESENTATIVE', 'مندوب الصقر الماسي')}${sig(sv.client || {}, 'CLIENT REPRESENTATIVE', 'مندوب العميل')}</tr></tbody></table>
+    ${photos.length && photoSrc ? `<div class="sec-title new-page">PHOTO RECORD</div><div class="ph-grid">${photos.map(a => `<figure><img src="${photoSrc(a)}" loading="lazy" alt=""><figcaption>${esc(a.description || '')}</figcaption></figure>`).join('')}</div>` : ''}</div>`;
+}
 R.html = function (rep, company, photoSrc) {
+  if (DF.isSimple && DF.isSimple(rep)) return simpleHtml(rep, company, photoSrc);
   const c = company; const land = false;
   const ck = v => v === 'OK' ? '<td class="c ok">OK</td>' : v === 'NO' ? '<td class="c no">NO</td>' : v === 'N/A' ? '<td class="c na">N/A</td>' : '<td class="c"></td>';
   let h = `<div class="rpt ${land ? '' : 'portrait'}"><div class="rpt-head"><img class="lg" src="${esc(c.logo_url)}" alt="">${c.logo_file ? `<div style="margin-left:auto;text-align:right"><b style="font-size:15px;color:#0f2142">${esc(c.name)}</b><div dir="rtl">${esc(c.name_ar || '')}</div></div>` : '<img class="nm" src="img/name-block.png" alt="">'}</div>
@@ -125,16 +144,21 @@ function setPageOrientation(rep) {
 DF.route('/report/:id/view', async ({ id, params }) => {
   const rep = await api('GET', '/api/reports/' + id);
   $('#page').innerHTML = `<div class="rpt-toolbar no-print" style="margin:-20px -20px 0;border-radius:0">
-    <a class="btn sm" href="#/reports/${rep.type}">${ic('back')}</a><b class="grow ellipsis">${esc(DF.repNo(rep))} · ${esc(rep.site_name || '')}</b><span class="badge ${rep.status}">${rep.status}</span>
+    <a class="btn sm" href="#/reports/${rep.type}">${ic('back')}</a><b class="grow ellipsis">${esc(DF.repNo(rep))} · ${esc(rep.site_name || '')}</b><span class="badge ${DF.stCls(rep)}">${DF.stLbl(rep)}</span>
     ${rep.can.edit ? `<a class="btn sm" href="#/report/${rep.id}">${ic('edit')}<span class="hide-m">Edit</span></a>` : ''}
+    ${rep.can.edit && rep.type !== 'ppm' && rep.type !== 'checklist' && (rep.status === 'draft' || rep.correcting) ? `<a class="btn sm ok" href="#/report/${rep.id}?gen=1">${ic('check')}<span class="hide-m">Generate report</span></a>` : ''}
+    ${window.DF_OPEN && !rep.can.edit && rep.type !== 'ppm' && rep.status === 'submitted' && !rep.correcting ? `<button class="btn sm" id="vCorr">${ic('edit')}<span class="hide-m">Correct</span></button>` : ''}
     <button class="btn sm" id="vPdf">${ic('pdf')}<span class="hide-m">PDF</span></button><button class="btn sm" id="vPrint">${ic('print')}<span class="hide-m">Print</span></button>
     ${rep.can.share ? `<button class="btn sm" id="vShare">${ic('share')}<span class="hide-m">Share</span></button>${window.DF_LOCAL ? '' : `<button class="btn sm" id="vFwd">${ic('send')}<span class="hide-m">Forward</span></button>`}` : ''}
-    ${rep.status === 'submitted' && rep.can.approve ? `<button class="btn sm ok" id="vAp">${ic('check')} Approve</button>` : ''}<button class="btn sm" id="vHist">${ic('hist')}</button></div>
+    ${rep.status === 'submitted' && rep.can.approve && rep.type === 'ppm' ? `<button class="btn sm ok" id="vAp">${ic('check')} Approve</button>` : ''}<button class="btn sm" id="vHist">${ic('hist')}</button></div>
     ${DF.reviewBanner ? `<div class="no-print" style="padding-top:12px">${DF.reviewBanner(rep)}</div>` : ''}<div class="rpt-bg" style="margin:0 -20px">${R.html(rep, S.company, DF.attUrl)}</div>`;
   setPageOrientation(rep);
   $('#vPdf').onclick = () => R.downloadPdf(rep.id, rep);
   $('#vPrint').onclick = () => DF.native() || window.DF_ART ? R.downloadPdf(rep.id, rep) : window.print();
   $('#vHist').onclick = () => R.historyDialog(rep.id);
+  // a generated Emergency / Installation / Repair report: open it again for correction, then generate again
+  if ($('#vCorr')) $('#vCorr').onclick = async () => { const note = await DF.promptDlg('Correct this report', { label: 'What must be corrected? (kept in the history; the administrator and the Report File are told when you generate it again)', textarea: true, ok: 'Correct' }); if (note === null) return;
+    try { await api('POST', `/api/reports/${rep.id}/correct`, { note }); DF.go('/report/' + rep.id); } catch (e) { toast(e.message, 'err'); } };
   if ($('#vShare')) $('#vShare').onclick = () => R.shareDialog(rep.id, rep);
   if ($('#vFwd')) $('#vFwd').onclick = () => R.forwardDialog(rep.id);
   if ($('#vAp')) $('#vAp').onclick = async () => { await api('POST', `/api/reports/${rep.id}/approve`, {}); toast('Report approved'); DF.render(); };
@@ -153,6 +177,7 @@ async function imgData(url, maxPx) {
   return { data: c.toDataURL(png ? 'image/png' : 'image/jpeg', 0.85), w: c.width, h: c.height, fmt: png ? 'PNG' : 'JPEG' };
 }
 R.buildPdf = async function (rep, company, photoUrl) {
+  if (DF.isSimple && DF.isSimple(rep)) return R.buildServicePdf(rep, company, photoUrl);
   const T = v => String(v == null ? '' : v).replace(/\u00b7/g, '|');
   await DF.loadPdfLibs();
   const { jsPDF } = window.jspdf; const land = false; const CL = rep.type === 'checklist'; const ppm = rep.type === 'ppm' || CL; // portrait A4 prints correctly on every phone and printer
@@ -319,7 +344,7 @@ R.SERVICE_SYSTEMS = [['fire_alarm', 'FIRE ALARM SYSTEM', 'نظام الإنذا�
   ['hose', 'HOSE REELS / LANDING VALVES', 'بكرات الخراطيم'], ['emergency', 'EMERGENCY LIGHTS', 'إنارة الطوارئ'], ['other', 'OTHER', 'أخرى']];
 R.SERVICE_ACTIVITIES = [['emergency', 'EMERGENCY', 'طارئة'], ['test', 'TEST', 'اختبار'], ['inspection', 'INSPECTION', 'فحص'], ['installation', 'INSTALLATION', 'تركيب'], ['ppm', 'PPM', 'دورية'], ['repair', 'REPAIR', 'إصلاح']];
 // PPM visit: DF-PPM-2026-0001 → DF-SR-2026-0001; other visits keep their type so numbers never repeat: DF-ESR-2026-0001 → DF-SR-ESR-2026-0001
-R.serviceNo = rep => { const no = String(DF.repNo(rep) || ''); if (!no) return 'SR'; if (rep.type === 'ppm' || /-PPM-/i.test(no)) return no.replace(/-PPM-/i, '-SR-'); const m = no.match(/^([^-]+)-([A-Za-z]+)-(.+)$/); return m ? `${m[1]}-SR-${m[2]}-${m[3]}` : no + '-SR'; };
+R.serviceNo = rep => { if (DF.isSimple && DF.isSimple(rep)) return DF.repNo(rep) || 'SR'; const no = String(DF.repNo(rep) || ''); if (!no) return 'SR'; if (rep.type === 'ppm' || /-PPM-/i.test(no)) return no.replace(/-PPM-/i, '-SR-'); const m = no.match(/^([^-]+)-([A-Za-z]+)-(.+)$/); return m ? `${m[1]}-SR-${m[2]}-${m[3]}` : no + '-SR'; };
 R.reportWord = rep => ({ ppm: 'PPM report', emergency: 'Emergency report', installation: 'Installation report', repair: 'Repair report' })[rep.type] || 'Report';
 async function arabicFont(doc) {
   const AR = /[؀-ۿ]/;
@@ -332,7 +357,8 @@ async function arabicFont(doc) {
     const f = doc.getFont(); doc.setFont('ArabicPdf', /bold/i.test(f.fontStyle) ? 'bold' : 'normal'); const r = orig(t, x, y, o, ...rest); doc.setFont(f.fontName, f.fontStyle); return r; };
   return AR;
 }
-R.buildServicePdf = async function (rep, company) {
+R.buildServicePdf = async function (rep, company, photoUrl) {
+  const SIMPLE = DF.isSimple && DF.isSimple(rep);
   await DF.loadPdfLibs();
   const sv = DF.Service.data(rep); const h = rep.header || {};
   const { jsPDF } = window.jspdf; const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
@@ -351,11 +377,12 @@ R.buildServicePdf = async function (rep, company) {
   doc.setDrawColor(150, 158, 175);
   // details: English label | value | Arabic label
   const rows = [['CUSTOMER NAME', sv.customer, 'اسم العميل'], ['SITE NAME', sv.site, 'اسم الموقع'], ['LOCATION', sv.location, 'موقع الزيارة'], ['DATE', fmtDate(sv.date), 'التاريخ'],
-    ['VISIT PERIOD', [sv.time_in, sv.time_out].filter(Boolean).join('  to  '), 'وقت الزيارة'], ['REPORT NO.', `${R.serviceNo(rep)}   (${R.reportWord(rep)} ${DF.repNo(rep)})`, 'رقم التقرير']];
+    ['VISIT PERIOD', [sv.time_in, sv.time_out].filter(Boolean).join('  to  '), 'وقت الزيارة'], ['REPORT NO.', SIMPLE ? DF.repNo(rep) : `${R.serviceNo(rep)}   (${R.reportWord(rep)} ${DF.repNo(rep)})`, 'رقم التقرير']];
   const lw = 40, aw = 30, vw = W - 2 * M - lw - aw, rh = 7;
-  rows.forEach(([en, v, ar]) => { cell(M, y, lw, rh, LG); cell(M + lw, y, vw, rh); cell(M + lw + vw, y, aw, rh, LG);
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(8.6); doc.text(en, M + 2, y + 4.7); doc.setFontSize(9); doc.text(String(v || '').toUpperCase(), M + lw + 2.5, y + 4.8, { maxWidth: vw - 4 });
-    doc.setFontSize(9); doc.text(ar, M + lw + vw + aw - 2, y + 4.8, { align: 'right' }); y += rh; });
+  rows.forEach(([en, v, ar]) => { doc.setFont('helvetica', 'bold'); doc.setFontSize(9); const ls = doc.splitTextToSize(String(v || '').toUpperCase(), vw - 5); const hh = Math.max(rh, 3 + ls.length * 4); // long text wraps inside its row
+    cell(M, y, lw, hh, LG); cell(M + lw, y, vw, hh); cell(M + lw + vw, y, aw, hh, LG);
+    doc.setFontSize(8.6); doc.text(en, M + 2, y + 4.7); doc.setFontSize(9); doc.text(ls, M + lw + 2.5, y + 4.8);
+    doc.setFontSize(9); doc.text(ar, M + lw + vw + aw - 2, y + 4.8, { align: 'right' }); y += hh; });
   y += 3;
   // tick box
   const box = (x, yy, on) => { doc.setDrawColor(40); doc.setLineWidth(0.3); doc.rect(x, yy, 3.6, 3.6); if (on) { doc.setLineWidth(0.6); doc.setDrawColor(13, 122, 82); doc.line(x + 0.6, yy + 1.9, x + 1.5, yy + 3); doc.line(x + 1.5, yy + 3, x + 3.2, yy + 0.5); } doc.setLineWidth(0.2); doc.setDrawColor(150, 158, 175); };
@@ -375,7 +402,9 @@ R.buildServicePdf = async function (rep, company) {
   doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text('SERVICES RENDERED:', M, y + 3.5); doc.text('الخدمات المقدمة', W - M, y + 3.5, { align: 'right' }); y += 5.5;
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8.6);
   const lines = doc.splitTextToSize(sv.rendered || '', W - 2 * M - 6); const maxL = 22; const shown = lines.slice(0, maxL); if (lines.length > maxL) shown[maxL - 1] += ' …';
-  const rbH = Math.max(28, shown.length * 4.1 + 6); cell(M, y, W - 2 * M, rbH); doc.text(shown, M + 3, y + 5); y += rbH + 4;
+  const rbH = Math.max(28, shown.length * 4.1 + 6); cell(M, y, W - 2 * M, rbH);
+  shown.forEach((l, i) => { if (AR.test(l)) { doc.setFont('ArabicPdf', 'normal'); doc.text(l, W - M - 3, y + 5 + i * 4.1, { align: 'right' }); doc.setFont('helvetica', 'normal'); } else doc.text(l, M + 3, y + 5 + i * 4.1); }); // Arabic lines from the right
+  y += rbH + 4;
   // defective / spare parts required
   const parts = (sv.parts || []).filter(p => p.item);
   doc.autoTable({ startY: y, margin: { left: M, right: M, bottom: 16 }, theme: 'grid',
@@ -398,7 +427,14 @@ R.buildServicePdf = async function (rep, company) {
   // footer
   doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(90); doc.setDrawColor(210, 214, 222); doc.line(M, H - 12.5, W - M, H - 12.5);
   const addr = [company.address, company.phone, company.email].filter(Boolean).join(' | '); if (addr) doc.text(addr, W / 2, H - 8.5, { align: 'center' });
-  doc.text(`${R.serviceNo(rep)} · ${rep.site_name || ''}`, M, H - 4.5); doc.text('The detailed PPM report is sent separately.', W - M, H - 4.5, { align: 'right' }); doc.setTextColor(20);
+  doc.text(`${R.serviceNo(rep)} · ${rep.site_name || ''}`, M, H - 4.5); doc.text(SIMPLE ? '' : rep.type === 'ppm' ? 'The detailed PPM report is sent separately.' : `Detailed report: ${DF.repNo(rep)}`, W - M, H - 4.5, { align: 'right' }); doc.setTextColor(20);
+  // simple Emergency / Installation / Repair report: its photos on the next page(s)
+  const phs = SIMPLE && photoUrl ? (rep.attachments || []).filter(a => /^image/.test(a.mime || '')) : [];
+  if (phs.length) { doc.addPage(); let py = 16; doc.setFillColor(...NAVY); doc.rect(M, py, W - 2 * M, 8, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.text('PHOTO RECORD', M + 3, py + 5.6); doc.setTextColor(20); py += 12;
+    const pw = (W - 2 * M - 6) / 2, ph = 68; let col = 0;
+    for (const a of phs) { const d = await imgData(photoUrl(a), 1400).catch(() => null); if (!d) continue; if (py + ph + 10 > H - 16) { doc.addPage(); py = 16; }
+      const x = M + col * (pw + 6); let w = pw, hh = pw * d.h / d.w; if (hh > ph) { hh = ph; w = ph * d.w / d.h; } doc.addImage(d.data, d.fmt, x + (pw - w) / 2, py, w, hh);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7.8); if (a.description) doc.text(String(a.description), x, py + ph + 4, { maxWidth: pw }); col = 1 - col; if (!col) py += ph + 10; } }
   doc.setProperties({ title: `${R.serviceNo(rep)} ${rep.site_name || ''}`, subject: 'Service / Work Completion Report', creator: 'DF Fire Safety app' });
   return doc;
 };
