@@ -127,6 +127,8 @@ const C = DF.Cloud = {
   async afterOpenInit() {
     C.sup = (user.email || '').toLowerCase() === SUP_EMAIL;
     if (!C.sup) { try { C.sup = (await db.collection('supervisors').doc(user.uid).get()).exists; } catch { C.sup = false; } }
+    // Report File account (accountant): reads every submitted report, prints / sends them, changes nothing
+    C.filer = false; if (!C.sup) { try { C.filer = (await db.collection('filers').doc(user.uid).get()).exists; } catch { C.filer = false; } }
     const reps = [...mem.reports.values()].filter(r => !r.deleted && r.type !== 'checklist');
     C.peopleStats(true);
     C.syncQueue(reps).catch(e => console.warn('queue sync', e));
@@ -141,7 +143,7 @@ const C = DF.Cloud = {
   // a report submitted for approval appears in the supervisor's Approvals list
   queue(r) {
     const s = mem.sites.get(r.site_id) || {}; const m = C.me();
-    return db.collection('queue').doc(user.uid + '_' + r.id).set({ id: user.uid + '_' + r.id, uid: user.uid, report_id: r.id, report_no: r.report_no || '', type: r.type, site_name: s.name || '', inspection_date: r.inspection_date || null, defects_count: r.defects_count || 0, tech_name: m.name, tech_email: user.email, submitted_at: nowSql() });
+    return db.collection('queue').doc(user.uid + '_' + r.id).set({ id: user.uid + '_' + r.id, uid: user.uid, report_id: r.id, report_no: (DF.repNo ? DF.repNo({ ...r, site_name: s.name || r.site_name }) : r.report_no) || '', type: r.type, site_name: s.name || '', inspection_date: r.inspection_date || null, defects_count: r.defects_count || 0, tech_name: m.name, tech_email: user.email, submitted_at: nowSql() });
   },
   // every start: my submitted reports are in the Approvals list, and nothing else of mine is
   async syncQueue(reps) {
@@ -150,6 +152,40 @@ const C = DF.Cloud = {
     await Promise.all([...reps.filter(r => sub.has(r.id) && !have.has(r.id)).map(r => C.queue(r)), ...snap.docs.filter(d => !sub.has(d.data().report_id)).map(d => d.ref.delete())]);
   },
   unqueue(id) { return db.collection('queue').doc(user.uid + '_' + id).delete().catch(() => {}); },
+  // one line in the event list read by the administrator and the Report File account (submitted / approved / returned)
+  feedAdd(kind, ev) { const id = String(C.uid()); return db.collection('feed').doc(id).set(clean({ id, kind, at: nowSql(), ...ev })).catch(e => console.warn('feed', e)); },
+  // technician pressed Submit: event for the administrator and Mr. Kamal, and a 'received' notice for the technician himself
+  submitted(r) {
+    const s = mem.sites.get(r.site_id) || {}; const no = (DF.repNo ? DF.repNo({ ...r, site_name: s.name || r.site_name }) : r.report_no) || '';
+    C.feedAdd('submit', { uid: user.uid, rid: r.id, report_no: no, type: r.type, site_name: s.name || '', tech_name: C.me().name, by: C.me().name });
+    const nid = C.uid(); col('notices').doc(String(nid)).set({ id: nid, report_id: r.id, report_no: no, type: r.type, act: 'received', note: null, by: '', at: nowSql() }).catch(e => console.warn('notice', e));
+  },
+  // ---- Report File account (accountant): read-only access to every submitted report, two ticks per report
+  rf: {
+    async filers() { const s = await db.collection('filers').get(); return s.docs.map(d => d.data()); },
+    async setFiler(p, on) { const ref = db.collection('filers').doc(p.uid); if (on) await ref.set({ uid: p.uid, email: p.email || '', name: p.name || '', added_by: C.me().name, added_at: nowSql() }); else await ref.delete(); },
+    // submitted and approved reports, and reports returned for correction after a submit (never plain drafts)
+    async reports(uid) {
+      const rc = db.collection('users').doc(uid).collection('reports');
+      const [a, b] = await Promise.all([rc.where('status', 'in', ['submitted', 'approved']).get(), rc.where('submitted_once', '==', true).get()]);
+      const m = new Map(); [...a.docs, ...b.docs].forEach(d => m.set(d.id, d.data()));
+      return [...m.values()].filter(r => !r.deleted && r.type !== 'checklist');
+    },
+    async library(uid) {
+      const [reps, sites, clis] = await Promise.all([C.rf.reports(uid), db.collection('users').doc(uid).collection('sites').get(), db.collection('users').doc(uid).collection('clients').get()]);
+      const S = new Map(sites.docs.map(d => [d.data().id, d.data()])), K = new Map(clis.docs.map(d => [d.data().id, d.data()]));
+      return reps.map(r => ({ ...r, site_name: (S.get(r.site_id) || {}).name || r.site_name || '', client_name: (K.get(r.client_id) || {}).name || '' }));
+    },
+    watchFiling(cb, onErr) { return db.collection('filing').onSnapshot(s => cb(new Map(s.docs.map(d => [d.id, d.data()]))), e => { console.warn('filing', e); if (onErr) onErr(e); }); },
+    async filing() { const s = await db.collection('filing').get(); return new Map(s.docs.map(d => [d.id, d.data()])); },
+    // one click: printed / sent to client (on or off); kept by the phone's database copy when there is no internet
+    tick(uid, rid, which, on) {
+      const ref = db.collection('filing').doc(uid + '_' + rid);
+      return ref.set({ uid, rid, [which]: on ? { by: C.me().name, at: nowSql() } : null, updated_at: nowSql() }, { merge: true });
+    },
+    watchFeed(cb, onErr) { return db.collection('feed').orderBy('at', 'desc').limit(150).onSnapshot(s => cb(s.docs.map(d => d.data())), e => { console.warn('feed', e); if (onErr) onErr(e); }); },
+    async history(uid, rid) { const s = await db.collection('feed').where('uid', '==', uid).where('rid', '==', rid).get(); return s.docs.map(d => d.data()).sort((a, b) => (a.at || '').localeCompare(b.at || '')); },
+  },
   _mem: () => mem,
   // changes kept on this phone that the cloud never confirmed: put them back in the app and send them again
   async resendPending() {
@@ -166,7 +202,15 @@ const C = DF.Cloud = {
     async people() { const s = await db.collection('people').get(); return s.docs.map(d => d.data()).sort((a, b) => (a.name || '').localeCompare(b.name || '')); },
     async supervisors() { const s = await db.collection('supervisors').get(); return [{ uid: '-', email: SUP_EMAIL, name: 'Main administrator', main: true }, ...s.docs.map(d => d.data())]; },
     async setSupervisor(p, on) { const ref = db.collection('supervisors').doc(p.uid); if (on) await ref.set({ uid: p.uid, email: p.email || '', name: p.name || '', added_by: C.me().name, added_at: nowSql() }); else await ref.delete(); },
+    // administrator removes a report from the library (kept in the database, marked deleted)
+    async remove(uid, id) { await C.sv.ucol(uid, 'reports').doc(String(id)).update({ deleted: 1, deleted_by: (user && user.email) || '', updated_at: new Date().toISOString().slice(0, 19).replace('T', ' ') }); },
     async reports(uid) { const s = await C.sv.ucol(uid, 'reports').get(); return s.docs.map(d => d.data()).filter(r => !r.deleted && r.type !== 'checklist').sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')); },
+    // reports of one account with their site and client names (for the report library)
+    async library(uid) {
+      const [reps, sites, clis] = await Promise.all([C.sv.reports(uid), C.sv.ucol(uid, 'sites').get(), C.sv.ucol(uid, 'clients').get()]);
+      const S = new Map(sites.docs.map(d => [d.data().id, d.data()])), K = new Map(clis.docs.map(d => [d.data().id, d.data()]));
+      return reps.map(r => ({ ...r, site_name: (S.get(r.site_id) || {}).name || r.site_name || '', client_name: (K.get(r.client_id) || {}).name || '' }));
+    },
     async report(uid, id) {
       const d = await C.sv.ucol(uid, 'reports').doc(String(id)).get(); if (!d.exists) return null;
       const r = d.data(); const [site, cli, comp, atts] = await Promise.all([
@@ -186,8 +230,10 @@ const C = DF.Cloud = {
       const b = db.batch(); const hid = C.uid(), nid = C.uid();
       b.update(ref, { status: ok ? 'approved' : 'draft', approved_by_name: ok ? me : null, approved_at: ok ? at : null, review: { act, note: note || null, by: me, at }, updated_at: at });
       b.set(C.sv.ucol(uid, 'history').doc(String(hid)), { id: hid, report_id: r.id, version: r.version || 1, user_name: me, action: ok ? 'approved' : 'returned', note: note || null, snapshot: clean({ header: r.header || {}, sections: r.sections || [], status: ok ? 'approved' : 'draft' }), created_at: at });
-      b.set(C.sv.ucol(uid, 'notices').doc(String(nid)), { id: nid, report_id: r.id, report_no: r.report_no || '', type: r.type, act, note: note || null, by: me, at });
+      b.set(C.sv.ucol(uid, 'notices').doc(String(nid)), { id: nid, report_id: r.id, report_no: (DF.repNo ? DF.repNo(r) : r.report_no) || '', type: r.type, act, note: note || null, by: me, at });
       b.delete(db.collection('queue').doc(uid + '_' + r.id));
+      const fid = String(C.uid()); let tn = r.created_by_name || ''; try { const q = await db.collection('queue').doc(uid + '_' + r.id).get(); if (q.exists) tn = q.data().tech_name || tn; } catch {}
+      b.set(db.collection('feed').doc(fid), clean({ id: fid, kind: ok ? 'approve' : 'return', uid, rid: r.id, report_no: (DF.repNo ? DF.repNo(r) : r.report_no) || '', type: r.type, site_name: r.site_name || '', tech_name: tn, by: me, note: note || null, at }));
       await b.commit();
     },
     dropQueue(qid) { return db.collection('queue').doc(qid).delete().catch(() => {}); },

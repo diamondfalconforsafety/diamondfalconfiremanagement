@@ -21,6 +21,12 @@ function photoCaption(rep, a) {
   const s = rep.sections.find(x => x.key === a.section_key);
   return [a.equipment_code, s ? s.title : (a.section_key === 'general' ? 'General' : ''), a.description].filter(Boolean).join(' · ');
 }
+// report number people see: monthly PPM reports are named by date and site (DF-PPM-2026-12-15-Site); the internal number never changes
+DF.repNo = r => { if (!r) return ''; const d = String(r.inspection_date || (r.header && r.header.inspection_date) || '').slice(0, 10); const site = String(r.site_name || '').trim();
+  return r.type === 'ppm' && d && site ? `DF-PPM-${d}-${site}` : (r.report_no || ''); };
+const FREQS = ['Monthly', 'Quarterly', 'Semi-Annual', 'Annual'];
+const freqOf = h => FREQS.find(f => f.toLowerCase() === String((h && h.frequency) || '').toLowerCase()) || 'Monthly';
+R.freqOf = freqOf; R.FREQS = FREQS;
 function infoRows(rep) {
   const h = rep.header;
   if (rep.type === 'checklist') return [
@@ -30,20 +36,22 @@ function infoRows(rep) {
     ['Inspector / Engineer', h.engineer || '', 'Last change by', rep.updated_by_name || ''],
   ];
   return [
-    ['Project / Site', rep.site_name || '', 'Report No.', `${rep.report_no || ''}  (v${rep.version || 1} · ${(rep.status || '').toUpperCase()})`],
+    ['Project / Site', rep.site_name || '', 'Report No.', rep.type === 'ppm' ? DF.repNo(rep) : `${rep.report_no || ''}  (v${rep.version || 1} · ${(rep.status || '').toUpperCase()})`],
     ['Site Location', h.site_location || [rep.site_address, rep.site_city].filter(Boolean).join(', '), rep.type === 'ppm' ? 'Inspection Date' : 'Report Date', fmtDate(h.inspection_date)],
-    ['Client / Company', h.client_name || rep.client_name || '', rep.type === 'ppm' ? 'Frequency' : 'Report Type', rep.type === 'ppm' ? (h.frequency || '') : TYPE_LABEL[rep.type]],
-    ['Inspector / Engineer', h.engineer || h.inspector || '', 'Prepared by', (rep.created_by_name || '') + (rep.approved_by_name ? ` · Approved by ${rep.approved_by_name}` : '')],
-    ['Technician-1', h.technician1 || '', 'Technician-2', h.technician2 || ''],
+    ['Client / Company', h.client_name || rep.client_name || '', rep.type === 'ppm' ? 'Frequency' : 'Report Type', rep.type === 'ppm' ? '__FREQ__' : TYPE_LABEL[rep.type]],
+    ...(rep.type === 'ppm' ? [['Inspector / Engineer', h.engineer || h.inspector || '', 'Technician-1', h.technician1 || ''], ['', '', 'Technician-2', h.technician2 || '']]
+      : [['Inspector / Engineer', h.engineer || h.inspector || '', 'Prepared by', (rep.created_by_name || '') + (rep.approved_by_name ? ` · Approved by ${rep.approved_by_name}` : '')],
+         ['Technician-1', h.technician1 || '', 'Technician-2', h.technician2 || '']]),
   ];
 }
 // customer signature on the PPM report: signed here, taken from the signed Service Report, or not required
+// The PPM report goes to the client with this box blank – they sign and stamp the printed report by hand.
+// The Service Report signature is copied only when "Copy client signature from Service Report" is ticked.
 function custSig(rep) {
-  const h = rep.header || {}; const sig = (h.signatures || {}).customer || {}; const mode = h.cust_sig || 'auto'; const sv = (h.service || {}).client || {};
-  if (mode === 'none') return { s: {}, none: true };
-  if (mode !== 'service' && sig.img) return { s: sig };
-  if (sv.img && mode !== 'here') return { s: sv, note: `Signed on Service Report ${R.serviceNo(rep)}` };
-  return { s: sig };
+  const h = rep.header || {}; const sig = (h.signatures || {}).customer || {}; const sv = (h.service || {}).client || {};
+  if (h.cust_sig === 'service' && sv.img) return { s: sv, note: `Signed on Service Report ${R.serviceNo(rep)}` };
+  if (sig.img) return { s: sig }; // signed on the report itself (older reports)
+  return { s: {} };
 }
 R.custSig = custSig;
 // the engineer signs once: the Service Report signature is reused on the PPM report when the PPM itself is not signed
@@ -60,7 +68,7 @@ R.html = function (rep, company, photoSrc) {
   const ck = v => v === 'OK' ? '<td class="c ok">OK</td>' : v === 'NO' ? '<td class="c no">NO</td>' : v === 'N/A' ? '<td class="c na">N/A</td>' : '<td class="c"></td>';
   let h = `<div class="rpt ${land ? '' : 'portrait'}"><div class="rpt-head"><img class="lg" src="${esc(c.logo_url)}" alt="">${c.logo_file ? `<div style="margin-left:auto;text-align:right"><b style="font-size:15px;color:#0f2142">${esc(c.name)}</b><div dir="rtl">${esc(c.name_ar || '')}</div></div>` : '<img class="nm" src="img/name-block.png" alt="">'}</div>
     <div class="rpt-title">${esc(reportTitle(rep).toUpperCase())}</div>
-    <table class="info"><tbody>${infoRows(rep).map(r => `<tr><td class="k">${esc(r[0])}</td><td>${esc(r[1])}</td><td class="k">${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join('')}</tbody></table>`;
+    <table class="info"><tbody>${infoRows(rep).map(r => `<tr><td class="k">${esc(r[0])}</td><td>${esc(r[1])}</td><td class="k">${esc(r[2])}</td><td>${r[3] === '__FREQ__' ? FREQS.map(f => `<span class="fq"><span class="fqb${f === freqOf(rep.header) ? ' on' : ''}">${f === freqOf(rep.header) ? '✓' : ''}</span>${f}</span>`).join('') : esc(r[3])}</td></tr>`).join('')}</tbody></table>`;
   if (rep.header.remarks) h += `<div class="comments"><b>Remarks:</b> ${esc(rep.header.remarks)}</div>`;
   if (rep.type === 'ppm' && rep.sections.length) {
     h += `<div class="sec-title">INSPECTION SUMMARY</div><table><thead><tr><th>#</th><th style="text-align:left">System / Equipment</th><th>Items Inspected</th><th>Deficiencies</th><th>Standard</th></tr></thead><tbody>${rep.sections.map((s, i) => { const d = DF.sectionDefects(s); const n = s.mode === 'table' ? (s.rows || []).length : Object.values(s.answers || {}).filter(a => a.value).length; return `<tr><td class="c">${i + 1}</td><td>${esc(sectionLabel(s))}</td><td class="c">${n}</td><td class="c ${d ? 'no' : 'ok'}">${d}</td><td class="c" style="font-size:9px">${esc(s.def.standard || '')}</td></tr>`; }).join('')}</tbody></table>`;
@@ -84,17 +92,18 @@ R.html = function (rep, company, photoSrc) {
     } else if (s.mode === 'checklist') {
       const fields = (d.fields || []).filter(f => s.fields && s.fields[f.key]);
       if (fields.length) h += `<table class="info"><tbody>${chunk(fields, 3).map(row => `<tr>${row.map(f => `<td class="k">${esc(f.label)}</td><td>${esc(s.fields[f.key])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
-      const good = d.goodOptions || ['Yes', 'N/A']; let n = 0, lastG = null;
+      let n = 0, lastG = null;
       h += `<table><thead><tr><th style="width:34px">Sr.</th><th style="text-align:left">Description</th><th style="width:110px">Result</th><th style="width:28%">Remarks</th></tr></thead><tbody>${(d.items || []).map(it => { const a = (s.answers || {})[it.id] || {}; n++;
         const g = it.group && it.group !== lastG ? `<tr class="grp"><td colspan="4">${esc(it.group)}</td></tr>` : ''; lastG = it.group;
-        return `${g}<tr><td class="c">${n}</td><td>${esc(it.text)}</td><td class="c ${a.value ? (good.includes(a.value) ? (/n\/?a|not app/i.test(a.value) ? 'na' : 'ok') : 'no') : ''}">${esc(a.value || '')}</td><td>${esc(a.remarks || '')}</td></tr>`; }).join('')}</tbody></table>`;
+        const v = it.readings ? DFItem.readingText(it, a) : (a.value || ''); const cl = !v ? '' : it.readings ? 'rd' : DFItem.bad(d, it, a) ? 'no' : /n\/?a|not app/i.test(v) ? 'na' : 'ok';
+        return `${g}<tr><td class="c">${n}</td><td>${esc(it.text)}</td><td class="c ${cl}">${esc(v)}</td><td>${esc(DFItem.remarks(it, a))}</td></tr>`; }).join('')}</tbody></table>`;
       if (s.corrective) h += `<div class="comments"><b>Corrective actions:</b> ${esc(s.corrective)}</div>`;
     } else {
       (d.groups || []).forEach(g => { const fs = g.fields; h += `<table class="info"><tbody><tr><td colspan="4" style="background:#e6eaf2;font-weight:700">${esc(g.title)}</td></tr>${fs.map(f => `<tr><td class="k">${esc(f.label)}</td><td colspan="3" style="white-space:pre-wrap">${esc(fmtDT(valTxt((s.values || {})[f.key])))}</td></tr>`).join('')}</tbody></table>`; });
       (d.lineTables || []).forEach(t => { const rows = (s.lines || {})[t.key] || []; if (!rows.length) return; h += `<table><thead><tr><th colspan="${t.columns.length + 1}" style="text-align:left">${esc(t.title)}</th></tr><tr><th>Sr.</th>${t.columns.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr><td class="c">${i + 1}</td>${t.columns.map(c => `<td>${esc(r[c.key] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`; });
       if (d.checklist) h += `<table><thead><tr><th colspan="4" style="text-align:left">${esc(d.checklist.title)}</th></tr><tr><th>Sr.</th><th>Item</th><th>Result</th><th>Remarks</th></tr></thead><tbody>${d.checklist.items.map((it, i) => { const a = (s.answers || {})[it.id] || {}; return `<tr><td class="c">${i + 1}</td><td>${esc(it.text)}</td><td class="c ${a.value === 'Fail' ? 'no' : a.value === 'Pass' ? 'ok' : ''}">${esc(a.value || '')}</td><td>${esc(a.remarks || '')}</td></tr>`; }).join('')}</tbody></table>`;
     }
-    h += `<div class="comments"><b>Comments:</b> ${esc(s.comments || '')}</div></div>`;
+    h += `<div class="comments"><b>${esc((d && d.commentsLabel) || 'Comments')}:</b> ${esc(s.comments || '')}</div></div>`;
   });
   const defs = defectsOf(rep);
   if (rep.type === 'ppm') h += `<div class="sec-title new-page">DEFICIENCIES & RECOMMENDATIONS</div>${defs.length ? `<table><thead><tr><th>Sr.</th><th style="text-align:left">System</th><th style="text-align:left">Item / Location</th><th>Finding</th><th style="text-align:left">Remarks</th></tr></thead><tbody>${defs.map((x, i) => `<tr><td class="c">${i + 1}</td><td>${esc(x.section)}</td><td>${esc(x.item)}</td><td class="c no">${esc(x.issue)}</td><td>${esc(x.remarks)}</td></tr>`).join('')}</tbody></table>` : '<div class="comments">No deficiencies found during this inspection. All inspected equipment was found in satisfactory condition.</div>'}`;
@@ -103,7 +112,7 @@ R.html = function (rep, company, photoSrc) {
   const sig = rep.header.signatures || {};
   const sb = (k, label) => { const cs = k === 'customer' ? custSig(rep) : staffSig(rep); if (cs && cs.none) return `<div><b>${esc(label)}</b><div style="height:60px;font-style:italic;color:#666">Not required for this report.</div></div>`; const s = cs ? cs.s : sig[k] || {}; return `<div><b>${esc(label)}</b>${s.img ? `<img src="${s.img}" alt="">` : '<div style="height:60px"></div>'}<div>Name: ${esc(s.name || '')}</div><div>Position: ${esc(s.position || '')}</div><div>Date: ${s.date ? fmtDate(s.date, true) : ''}</div></div>`; };
   h += `<div class="sigs">${sb('staff', c.staff_signature_label || 'DFFS Staff Signature')}${sb('customer', c.customer_signature_label || "Customer's Signature")}</div>
-    <div class="rpt-foot"><span>${esc(rep.report_no)} · Generated ${fmtDate(new Date().toISOString(), true)}</span><span>${esc([c.name, c.address, c.phone, c.email].filter(Boolean).join(' · '))}</span></div></div>`;
+    <div class="rpt-foot"><span>${esc(DF.repNo(rep))} · Generated ${fmtDate(new Date().toISOString(), true)}</span><span>${esc([c.name, c.address, c.phone, c.email].filter(Boolean).join(' · '))}</span></div></div>`;
   return h;
 };
 const chunk = (a, n) => a.reduce((o, x, i) => (i % n ? o[o.length - 1].push(x) : o.push([x]), o), []);
@@ -116,7 +125,7 @@ function setPageOrientation(rep) {
 DF.route('/report/:id/view', async ({ id, params }) => {
   const rep = await api('GET', '/api/reports/' + id);
   $('#page').innerHTML = `<div class="rpt-toolbar no-print" style="margin:-20px -20px 0;border-radius:0">
-    <a class="btn sm" href="#/reports/${rep.type}">${ic('back')}</a><b class="grow ellipsis">${esc(rep.report_no)} · ${esc(rep.site_name || '')}</b><span class="badge ${rep.status}">${rep.status}</span>
+    <a class="btn sm" href="#/reports/${rep.type}">${ic('back')}</a><b class="grow ellipsis">${esc(DF.repNo(rep))} · ${esc(rep.site_name || '')}</b><span class="badge ${rep.status}">${rep.status}</span>
     ${rep.can.edit ? `<a class="btn sm" href="#/report/${rep.id}">${ic('edit')}<span class="hide-m">Edit</span></a>` : ''}
     <button class="btn sm" id="vPdf">${ic('pdf')}<span class="hide-m">PDF</span></button><button class="btn sm" id="vPrint">${ic('print')}<span class="hide-m">Print</span></button>
     ${rep.can.share ? `<button class="btn sm" id="vShare">${ic('share')}<span class="hide-m">Share</span></button>${window.DF_LOCAL ? '' : `<button class="btn sm" id="vFwd">${ic('send')}<span class="hide-m">Forward</span></button>`}` : ''}
@@ -183,7 +192,13 @@ R.buildPdf = async function (rep, company, photoUrl) {
 
   // title + info
   doc.setFillColor(...NAVY); doc.rect(M, y, W - 2 * M, 8, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(11.5); doc.text(reportTitle(rep).toUpperCase(), W / 2, y + 5.5, { align: 'center' }); doc.setTextColor(20); y += 10;
-  table({ body: infoRows(rep).map(r => r.map(T)), columnStyles: { 0: { fontStyle: 'bold', fillColor: [243, 245, 249], cellWidth: land ? 38 : 32 }, 2: { fontStyle: 'bold', fillColor: [243, 245, 249], cellWidth: land ? 38 : 32 } }, styles: { fontSize: 8, cellPadding: 1.4, lineColor: [154, 163, 181], lineWidth: 0.15, textColor: 20 } });
+  table({ body: infoRows(rep).map(r => r.map(T)), columnStyles: { 0: { fontStyle: 'bold', fillColor: [243, 245, 249], cellWidth: land ? 38 : 32 }, 2: { fontStyle: 'bold', fillColor: [243, 245, 249], cellWidth: land ? 38 : 32 } }, styles: { fontSize: 8, cellPadding: 1.4, lineColor: [154, 163, 181], lineWidth: 0.15, textColor: 20 },
+    // frequency: four tick boxes, the chosen one ticked
+    didParseCell: d => { if (d.cell.raw === '__FREQ__') { d.cell.text = ['']; d.cell.styles.minCellHeight = 6; } },
+    didDrawCell: d => { if (d.cell.raw !== '__FREQ__') return; const sel = freqOf(rep.header); let x = d.cell.x + 1.6; const yy = d.cell.y + d.cell.height / 2;
+      doc.setFontSize(7.6); doc.setFont('helvetica', 'normal'); doc.setLineWidth(0.25); doc.setDrawColor(40);
+      FREQS.forEach(f => { const on = f === sel; doc.rect(x, yy - 1.5, 3, 3, on ? 'FD' : 'S'); if (on) { doc.setFillColor(15, 33, 66); doc.rect(x, yy - 1.5, 3, 3, 'F'); doc.setDrawColor(255); doc.setLineWidth(0.45); doc.line(x + 0.6, yy, x + 1.3, yy + 0.8); doc.line(x + 1.3, yy + 0.8, x + 2.5, yy - 0.9); doc.setDrawColor(40); doc.setLineWidth(0.25); }
+        doc.setTextColor(20); doc.text(f, x + 4, yy + 1); x += 4 + doc.getTextWidth(f) + 3.2; }); } });
   note('Remarks:', rep.header.remarks);
   if (ppm && rep.sections.length) {
     bar('INSPECTION SUMMARY');
@@ -222,17 +237,18 @@ R.buildPdf = async function (rep, company, photoUrl) {
     } else if (s.mode === 'checklist') {
       const fields = (d.fields || []).filter(f => s.fields && s.fields[f.key]);
       if (fields.length) table({ body: chunk(fields, 3).map(r => r.flatMap(f => [{ content: f.label, styles: { fontStyle: 'bold', fillColor: [243, 245, 249] } }, s.fields[f.key]])), styles: { fontSize: 7.6, cellPadding: 1.2, lineColor: [154, 163, 181], lineWidth: 0.15, textColor: 20 } });
-      const good = d.goodOptions || ['Yes', 'N/A']; const body = []; let lastG = null, n = 0;
-      (d.items || []).forEach(it => { if (it.group && it.group !== lastG) body.push([{ content: it.group, colSpan: 4, styles: { fontStyle: 'bold', fillColor: [240, 243, 248] } }]); lastG = it.group; const a = (s.answers || {})[it.id] || {}; body.push([++n, it.text, a.value || '', a.remarks || '']); });
+      const body = []; const rowItem = []; let lastG = null, n = 0;
+      (d.items || []).forEach(it => { if (it.group && it.group !== lastG) { body.push([{ content: it.group, colSpan: 4, styles: { fontStyle: 'bold', fillColor: [240, 243, 248] } }]); rowItem.push(null); } lastG = it.group; const a = (s.answers || {})[it.id] || {};
+        body.push([++n, it.text, it.readings ? DFItem.readingText(it, a) : (a.value || ''), DFItem.remarks(it, a)]); rowItem.push([it, a]); });
       table({ head: [['Sr.', 'Description', 'Result', 'Remarks']], body, columnStyles: { 0: { halign: 'center', cellWidth: 8 }, 2: { halign: 'center', cellWidth: 24 }, 3: { cellWidth: land ? 70 : 45 } },
-        didParseCell: d2 => { if (d2.section !== 'body' || d2.column.index !== 2 || d2.cell.colSpan > 1) return; const v = d2.cell.raw; if (!v) return; if (good.includes(v)) { if (!/n\/?a|not app/i.test(v)) { d2.cell.styles.textColor = [13, 122, 82]; d2.cell.styles.fontStyle = 'bold'; } } else { d2.cell.styles.textColor = [196, 38, 29]; d2.cell.styles.fillColor = [253, 236, 234]; d2.cell.styles.fontStyle = 'bold'; } } });
+        didParseCell: d2 => { if (d2.section !== 'body' || d2.column.index !== 2 || d2.cell.colSpan > 1) return; const v = d2.cell.raw; if (!v) return; const ia = rowItem[d2.row.index] || []; if (ia[0] && ia[0].readings) { d2.cell.styles.fontStyle = 'bold'; return; } if (!DFItem.bad(d, ia[0], { value: v })) { if (!/n\/?a|not app/i.test(v)) { d2.cell.styles.textColor = [13, 122, 82]; d2.cell.styles.fontStyle = 'bold'; } } else { d2.cell.styles.textColor = [196, 38, 29]; d2.cell.styles.fillColor = [253, 236, 234]; d2.cell.styles.fontStyle = 'bold'; } } });
       note('Corrective actions:', s.corrective);
     } else {
       (d.groups || []).forEach(g => table({ head: [[{ content: g.title, colSpan: 2, styles: { halign: 'left' } }]], body: g.fields.map(f => [{ content: f.label, styles: { fontStyle: 'bold', fillColor: [243, 245, 249], cellWidth: 55 } }, fmtDT(valTxt((s.values || {})[f.key]))]), styles: { fontSize: 8.2, cellPadding: 1.6, lineColor: [154, 163, 181], lineWidth: 0.15, textColor: 20 } }));
       (d.lineTables || []).forEach(t => { const rows = (s.lines || {})[t.key] || []; if (rows.length) table({ head: [[{ content: t.title, colSpan: t.columns.length + 1, styles: { halign: 'left' } }], ['Sr.', ...t.columns.map(c => c.label)]], body: rows.map((r, i) => [i + 1, ...t.columns.map(c => r[c.key] || '')]) }); });
       if (d.checklist) table({ head: [[{ content: d.checklist.title, colSpan: 4, styles: { halign: 'left' } }], ['Sr.', 'Item', 'Result', 'Remarks']], body: d.checklist.items.map((it, i) => { const a = (s.answers || {})[it.id] || {}; return [i + 1, it.text, a.value || '', a.remarks || '']; }), columnStyles: { 0: { cellWidth: 8, halign: 'center' }, 2: { cellWidth: 18, halign: 'center' } } });
     }
-    note('Comments:', s.comments || ' ');
+    note(((d && d.commentsLabel) || 'Comments') + ':', s.comments || ' ');
   }
   cont = null;
   if (ppm && !CL) {
@@ -282,7 +298,7 @@ R.buildPdf = async function (rep, company, photoUrl) {
     const addr = [company.address, company.phone, company.email].filter(Boolean).join(' | ');
     if (addr) doc.text(addr, W / 2, H - 9.5, { align: 'center' });
     doc.setDrawColor(210, 214, 222); doc.line(M, H - 12.5, W - M, H - 12.5);
-    doc.text(T(`${rep.report_no} · ${rep.site_name || ''} · Generated ${gen}`), M, H - 5.5);
+    doc.text(T(`${DF.repNo(rep)} · ${rep.site_name || ''} · Generated ${gen}`), M, H - 5.5);
     doc.text(`Page ${i} of ${n}`, W - M, H - 5.5, { align: 'right' }); doc.setTextColor(20);
   }
   // hidden copy of the site's equipment list (no results) – lets this PDF be imported back as a site checklist
@@ -292,7 +308,7 @@ R.buildPdf = async function (rep, company, photoUrl) {
     const data = { v: 1, kind: rep.type, site: rep.site_name || '', client: h.client_name || rep.client_name || '', address: h.site_location || [rep.site_address, rep.site_city].filter(Boolean).join(', '), made_by: h.made_by || rep.created_by_name || '', report_no: rep.report_no, header: { engineer: h.engineer || '', technician1: h.technician1 || '', technician2: h.technician2 || '', client_name: h.client_name || '', site_location: h.site_location || '' },
       sections: rep.sections.map(x => ({ template: x.template, title: x.title, unit: x.unit || '', fields: x.mode === 'checklist' ? { ...(x.fields || {}) } : undefined,
         rows: x.mode === 'table' ? (x.rows || []).map(r => { const o = {}; (x.def.columns || []).forEach(c => { if (keep(c) && r[c.key] != null && r[c.key] !== '') o[c.key] = r[c.key]; }); return o; }) : undefined })) };
-    doc.setProperties({ title: `${rep.report_no || ''} ${rep.site_name || ''}`.trim(), subject: 'Diamond Falcon Fire Safety report', creator: 'DF Fire Safety app', keywords: 'DFFSMS1:' + btoa(unescape(encodeURIComponent(JSON.stringify(data)))) });
+    doc.setProperties({ title: `${DF.repNo(rep)} ${rep.site_name || ''}`.trim(), subject: 'Diamond Falcon Fire Safety report', creator: 'DF Fire Safety app', keywords: 'DFFSMS1:' + btoa(unescape(encodeURIComponent(JSON.stringify(data)))) });
   } catch (e) { console.warn('pdf data', e); }
   return doc;
 };
@@ -303,7 +319,7 @@ R.SERVICE_SYSTEMS = [['fire_alarm', 'FIRE ALARM SYSTEM', 'نظام الإنذا�
   ['hose', 'HOSE REELS / LANDING VALVES', 'بكرات الخراطيم'], ['emergency', 'EMERGENCY LIGHTS', 'إنارة الطوارئ'], ['other', 'OTHER', 'أخرى']];
 R.SERVICE_ACTIVITIES = [['emergency', 'EMERGENCY', 'طارئة'], ['test', 'TEST', 'اختبار'], ['inspection', 'INSPECTION', 'فحص'], ['installation', 'INSTALLATION', 'تركيب'], ['ppm', 'PPM', 'دورية'], ['repair', 'REPAIR', 'إصلاح']];
 // PPM visit: DF-PPM-2026-0001 → DF-SR-2026-0001; other visits keep their type so numbers never repeat: DF-ESR-2026-0001 → DF-SR-ESR-2026-0001
-R.serviceNo = rep => { const no = String(rep.report_no || ''); if (!no) return 'SR'; if (rep.type === 'ppm' || /-PPM-/i.test(no)) return no.replace(/-PPM-/i, '-SR-'); const m = no.match(/^([^-]+)-([A-Za-z]+)-(.+)$/); return m ? `${m[1]}-SR-${m[2]}-${m[3]}` : no + '-SR'; };
+R.serviceNo = rep => { const no = String(DF.repNo(rep) || ''); if (!no) return 'SR'; if (rep.type === 'ppm' || /-PPM-/i.test(no)) return no.replace(/-PPM-/i, '-SR-'); const m = no.match(/^([^-]+)-([A-Za-z]+)-(.+)$/); return m ? `${m[1]}-SR-${m[2]}-${m[3]}` : no + '-SR'; };
 R.reportWord = rep => ({ ppm: 'PPM report', emergency: 'Emergency report', installation: 'Installation report', repair: 'Repair report' })[rep.type] || 'Report';
 async function arabicFont(doc) {
   const AR = /[؀-ۿ]/;
@@ -335,7 +351,7 @@ R.buildServicePdf = async function (rep, company) {
   doc.setDrawColor(150, 158, 175);
   // details: English label | value | Arabic label
   const rows = [['CUSTOMER NAME', sv.customer, 'اسم العميل'], ['SITE NAME', sv.site, 'اسم الموقع'], ['LOCATION', sv.location, 'موقع الزيارة'], ['DATE', fmtDate(sv.date), 'التاريخ'],
-    ['VISIT PERIOD', [sv.time_in, sv.time_out].filter(Boolean).join('  to  '), 'وقت الزيارة'], ['REPORT NO.', `${R.serviceNo(rep)}   (${R.reportWord(rep)} ${rep.report_no || ''})`, 'رقم التقرير']];
+    ['VISIT PERIOD', [sv.time_in, sv.time_out].filter(Boolean).join('  to  '), 'وقت الزيارة'], ['REPORT NO.', `${R.serviceNo(rep)}   (${R.reportWord(rep)} ${DF.repNo(rep)})`, 'رقم التقرير']];
   const lw = 40, aw = 30, vw = W - 2 * M - lw - aw, rh = 7;
   rows.forEach(([en, v, ar]) => { cell(M, y, lw, rh, LG); cell(M + lw, y, vw, rh); cell(M + lw + vw, y, aw, rh, LG);
     doc.setFont('helvetica', 'bold'); doc.setFontSize(8.6); doc.text(en, M + 2, y + 4.7); doc.setFontSize(9); doc.text(String(v || '').toUpperCase(), M + lw + 2.5, y + 4.8, { maxWidth: vw - 4 });
@@ -387,7 +403,7 @@ R.buildServicePdf = async function (rep, company) {
   return doc;
 };
 
-const pdfName = rep => `${rep.report_no}_${(rep.site_name || 'site').replace(/[^\w]+/g, '_')}_${rep.inspection_date || ''}.pdf`.replace(/_+/g, '_');
+const pdfName = rep => `${DF.repNo(rep)}_${(rep.site_name || 'site').replace(/[^\w]+/g, '_')}_${rep.inspection_date || ''}.pdf`.replace(/_+/g, '_');
 R.downloadPdf = async function (id, rep) {
   const t = toastLoading('Generating PDF…');
   try { rep = rep || await api('GET', '/api/reports/' + id); const doc = await R.buildPdf(rep, S.company, DF.attUrl); await DF.saveFile(doc.output('blob'), pdfName(rep)); }
@@ -400,13 +416,13 @@ R.shareDialog = async function (id, rep) {
   if (window.DF_LOCAL) { // phone app: share the PDF file itself (WhatsApp, email, Drive…)
     const t = toastLoading('Preparing PDF…');
     try { rep = rep || await api('GET', '/api/reports/' + id); const doc = await R.buildPdf(rep, S.company, DF.attUrl); const blob = doc.output('blob'); const file = new File([blob], pdfName(rep), { type: 'application/pdf' });
-      if (!DF.native() && !window.DF_ART && navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: rep.report_no }).catch(() => {}); else await DF.saveFile(blob, pdfName(rep)); }
+      if (!DF.native() && !window.DF_ART && navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: DF.repNo(rep) }).catch(() => {}); else await DF.saveFile(blob, pdfName(rep)); }
     catch (e) { toast(e.message, 'err'); } finally { t.remove(); }
     return;
   }
   rep = rep && rep.shares ? rep : await api('GET', '/api/reports/' + id);
   const base = location.origin;
-  const m = modal({ title: 'Share report ' + esc(rep.report_no), wide: true, body: `<div class="stack">
+  const m = modal({ title: 'Share report ' + esc(DF.repNo(rep)), wide: true, body: `<div class="stack">
     <div class="alert info small">Secure links are long random addresses that expire automatically and can be revoked at any time. Only people who have the link can open the read-only report.</div>
     <div class="row"><select class="inp" id="shD" style="width:auto">${[1, 3, 7, 14, 30, 90].map(d => `<option value="${d}" ${d === 7 ? 'selected' : ''}>Valid for ${d} day${d > 1 ? 's' : ''}</option>`).join('')}</select><button class="btn primary" id="shNew">${ic('share')} Create secure link</button></div>
     <div id="shOut"></div>
@@ -419,17 +435,17 @@ R.shareDialog = async function (id, rep) {
   $('#shNew', m.el).onclick = async () => {
     const r = await api('POST', `/api/reports/${rep.id}/share`, { days: +$('#shD', m.el).value }); const url = base + r.path;
     rep.shares.unshift({ id: Date.now(), token: r.token, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + r.days * 864e5).toISOString().slice(0, 19).replace('T', ' '), revoked: 0, views: 0 }); list();
-    const txt = `${S.company.name} – ${reportTitle(rep)} ${rep.report_no} for ${rep.site_name}: ${url}`;
+    const txt = `${S.company.name} – ${reportTitle(rep)} ${DF.repNo(rep)} for ${rep.site_name}: ${url}`;
     $('#shOut', m.el).innerHTML = `<div class="card card-b stack"><input class="inp" readonly value="${esc(url)}" onclick="this.select()"><div class="row"><button class="btn" id="shCp">${ic('copy')} Copy link</button>
-      <a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(txt)}">WhatsApp</a><a class="btn" href="mailto:?subject=${encodeURIComponent(rep.report_no + ' – ' + reportTitle(rep))}&body=${encodeURIComponent(txt)}">Email</a>
+      <a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(txt)}">WhatsApp</a><a class="btn" href="mailto:?subject=${encodeURIComponent(DF.repNo(rep) + ' – ' + reportTitle(rep))}&body=${encodeURIComponent(txt)}">Email</a>
       ${navigator.share ? '<button class="btn" id="shNat">More…</button>' : ''}</div></div>`;
     $('#shCp', m.el).onclick = () => copy(url);
-    if ($('#shNat', m.el)) $('#shNat', m.el).onclick = () => navigator.share({ title: rep.report_no, text: txt, url }).catch(() => {});
+    if ($('#shNat', m.el)) $('#shNat', m.el).onclick = () => navigator.share({ title: DF.repNo(rep), text: txt, url }).catch(() => {});
   };
   $('#shFile', m.el).onclick = async () => {
     const t = toastLoading('Preparing PDF…');
     try { const doc = await R.buildPdf(rep, S.company, DF.attUrl); const file = new File([doc.output('blob')], pdfName(rep), { type: 'application/pdf' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: rep.report_no, text: `${reportTitle(rep)} – ${rep.site_name}` }).catch(() => {});
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: DF.repNo(rep), text: `${reportTitle(rep)} – ${rep.site_name}` }).catch(() => {});
       else await DF.saveFile(doc.output('blob'), pdfName(rep)); } catch (e) { toast(e.message, 'err'); } finally { t.remove(); }
   };
 };
@@ -445,11 +461,11 @@ R.forwardDialog = async function (id) {
 };
 R.historyDialog = async function (id) {
   const rep = await api('GET', '/api/reports/' + id);
-  const m = modal({ title: 'History – ' + esc(rep.report_no), wide: true, foot: '<button class="btn" data-close>Close</button>',
+  const m = modal({ title: 'History – ' + esc(DF.repNo(rep)), wide: true, foot: '<button class="btn" data-close>Close</button>',
     body: `<table class="tbl"><thead><tr><th>Version</th><th>Action</th><th>By</th><th>When</th><th></th></tr></thead><tbody>${rep.history.map(h => `<tr><td>v${h.version}</td><td><b>${esc(h.action)}</b>${h.note ? `<div class="xs muted">${esc(h.note)}</div>` : ''}</td><td>${esc(h.user_name || '')}</td><td>${fmtDate(h.created_at, true)}</td><td><button class="btn sm" data-h="${h.id}">${ic('eye')}</button></td></tr>`).join('')}</tbody></table>` });
   $$('[data-h]', m.el).forEach(b => b.onclick = async () => { const snap = await api('GET', `/api/reports/${id}/history/${b.dataset.h}`); snap.attachments = rep.attachments;
     const canRestore = rep.type === 'checklist' && rep.can.edit && snap.version !== rep.version;
-    const vm = modal({ title: `${esc(rep.type === 'checklist' ? 'Site checklist' : rep.report_no)} – version ${snap.version}`, xl: true, foot: canRestore ? `<button class="btn" data-close>Close</button><button class="btn primary lg" id="hRestore">${ic('hist')} Restore this version</button>` : false, body: `<div class="rpt-bg" style="padding:10px;margin:-18px">${R.html(snap, S.company, DF.attUrl)}</div>` });
+    const vm = modal({ title: `${esc(rep.type === 'checklist' ? 'Site checklist' : DF.repNo(rep))} – version ${snap.version}`, xl: true, foot: canRestore ? `<button class="btn" data-close>Close</button><button class="btn primary lg" id="hRestore">${ic('hist')} Restore this version</button>` : false, body: `<div class="rpt-bg" style="padding:10px;margin:-18px">${R.html(snap, S.company, DF.attUrl)}</div>` });
     if (canRestore) $('#hRestore', vm.el).onclick = async () => { try { await api('PUT', '/api/reports/' + id, { header: snap.header, sections: snap.sections, site_id: rep.site_id, force: true }); vm.close(); m.close(); toast('Older version restored'); DF.render(); } catch (e) { toast(e.message, 'err'); } }; });
 };
 
@@ -458,8 +474,8 @@ R.sharePage = async function (token) {
   document.body.innerHTML = '<div id="toasts"></div><div id="app"><div class="loading"><div class="spin"></div> Loading report…</div></div>';
   try {
     const d = await api('GET', '/api/public/share/' + token); const rep = d.report; S.company = d.company;
-    document.title = `${rep.report_no} – ${d.company.name}`;
-    $('#app').innerHTML = `<div class="rpt-toolbar"><img src="${esc(d.company.logo_url)}" style="height:30px;background:#fff;border-radius:4px;padding:2px"><b class="grow ellipsis">${esc(rep.report_no)} · ${esc(rep.site_name || '')}</b><span class="small hide-m">Link valid until ${fmtDate(d.expires_at)}</span>
+    document.title = `${DF.repNo(rep)} – ${d.company.name}`;
+    $('#app').innerHTML = `<div class="rpt-toolbar"><img src="${esc(d.company.logo_url)}" style="height:30px;background:#fff;border-radius:4px;padding:2px"><b class="grow ellipsis">${esc(DF.repNo(rep))} · ${esc(rep.site_name || '')}</b><span class="small hide-m">Link valid until ${fmtDate(d.expires_at)}</span>
       <button class="btn sm" id="pPdf">${ic('pdf')} PDF</button><button class="btn sm" id="pPrint">${ic('print')} Print</button></div><div class="rpt-bg">${R.html(rep, d.company, a => `/api/public/share/${token}/attachments/${a.id}`)}</div>`;
     setPageOrientation(rep);
     $('#pPrint').onclick = () => window.print();

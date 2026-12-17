@@ -125,7 +125,7 @@ DF.Local = {
     if (M(/^\/api\/reports\/(\d+)\/history\/(\d+)$/)) { const r = await this.getReport(+m[1]); const h = CLOUD ? await DF.Cloud.historyDoc(+m[2]) : mem.history.get(+m[2]); return { ...r, header: clone(h.snapshot.header), sections: clone(h.snapshot.sections), status: h.snapshot.status, version: h.version, historical: true }; }
     if (M(/^\/api\/reports\/(\d+)\/attachments$/)) return this.addPhotos(+m[1], body);
     if (M(/^\/api\/reports\/(\d+)\/(submit|approve|return)$/)) return this.setStatus(+m[1], m[2], body || {});
-    if (M(/^\/api\/reports\/(\d+)$/)) { const id = +m[1]; if (method === 'GET') return this.getReport(id); if (method === 'PUT') return this.updateReport(id, body); if (method === 'DELETE') { if (CLOUD && !this.me().perms.includes('reports.delete')) err('Only the administrator can delete reports', 403); const r = mem.reports.get(id); if (r.status === 'approved' && !this.me().perms.includes('reports.approve')) err('An approved report is locked and cannot be deleted'); await put('reports', { ...r, deleted: 1 }); if (CLOUD && window.DF_OPEN && r.status === 'submitted') DF.Cloud.unqueue(id); this.log('delete_report', 'report', id, r.report_no); return { ok: true }; } }
+    if (M(/^\/api\/reports\/(\d+)$/)) { const id = +m[1]; if (method === 'GET') return this.getReport(id); if (method === 'PUT') return this.updateReport(id, body); if (method === 'DELETE') { if (CLOUD && !this.me().perms.includes('reports.delete')) err('Only the administrator can delete reports', 403); const r = mem.reports.get(id); if (r.status === 'approved' && !this.me().perms.includes('reports.approve')) err('An approved report is locked and cannot be deleted'); if (CLOUD && window.DF_OPEN && r.status === 'submitted' && !(DF.Cloud && DF.Cloud.sup)) err('A submitted report can only be deleted by the administrator'); await put('reports', { ...r, deleted: 1 }); if (CLOUD && window.DF_OPEN && r.status === 'submitted') DF.Cloud.unqueue(id); this.log('delete_report', 'report', id, r.report_no); return { ok: true }; } }
     if (M(/^\/api\/attachments\/(\d+)$/)) { const a = mem.attachments.get(+m[1]); if (!a) err('Not found', 404); if (method === 'PUT') { await put('attachments', { ...a, description: clean(body.description) }); return { ok: true }; } if (method === 'DELETE') { await del('attachments', a.id); await delBlob(a.id); return { ok: true }; } }
     if (p === '/api/dashboard') return this.dashboard(q);
     if (p === '/api/activity') { const s = (q.q || '').toLowerCase(); return all('activity').filter(a => (!s || (a.action + ' ' + (a.details || '')).toLowerCase().includes(s)) && (!q.from || a.created_at.slice(0, 10) >= q.from) && (!q.to || a.created_at.slice(0, 10) <= q.to)).sort((a, b) => b.id - a.id).slice(0, 500); }
@@ -144,7 +144,7 @@ DF.Local = {
     const defects = []; let count = 0; const cats = new Set();
     for (const s of sections || []) { const d = s.def || {}; cats.add(s.template); const title = s.title || d.title;
       if (s.mode === 'table') (s.rows || []).forEach(row => { count++; const iss = []; (d.columns || []).forEach(c => { const v = row[c.key]; if (c.type === 'check' && v === 'NO') iss.push(c.short || c.label); if (c.result && v && c.good && !c.good.includes(v)) iss.push(v); }); if (iss.length) defects.push({ section: title, item: [row.ref || (row.pump_type ? row.name || row.pump_type : ''), row.location, [row.type, row.capacity].filter(Boolean).join(' ')].filter(Boolean).join(' – ') || row.code || '(unnamed)', issue: [...new Set(iss)].join(', '), remarks: row.remarks || '' }); });
-      else if (s.mode === 'checklist') { const good = d.goodOptions || ['Yes', 'N/A']; (d.items || []).forEach(it => { const a = (s.answers || {})[it.id]; if (!a || !a.value) return; count++; if (!good.includes(a.value)) defects.push({ section: title + (s.unit ? ` (${s.unit})` : ''), item: it.text, issue: a.value, remarks: a.remarks || '' }); }); }
+      else if (s.mode === 'checklist') { (d.items || []).forEach(it => { const a = (s.answers || {})[it.id]; if (!a || !a.value) return; count++; if (DFItem.bad(d, it, a)) defects.push({ section: title + (s.unit ? ` (${s.unit})` : ''), item: it.text, issue: a.value, remarks: DFItem.remarks(it, a) }); }); }
       else count++; }
     return { defects, count, cats: [...cats].join(',') };
   },
@@ -182,8 +182,26 @@ DF.Local = {
     return this.getReport(id);
   },
   checklistOf(siteId) { return all('reports').filter(r => r.site_id === siteId && !r.deleted && r.type === 'checklist').sort((a, b) => b.id - a.id)[0] || null; },
+  // an app update can improve a built-in checklist (its definition carries a 'rev'); sections copied from an older
+  // checklist get the new layout, and the values they had are carried over. Returns true when something changed.
+  upDefs(sections) {
+    let changed = false;
+    for (const n of sections || []) {
+      const t = all('templates').find(x => x.key === n.template && x.definition); if (!t) continue; const nd = t.definition;
+      if ((nd.rev || 0) <= ((n.def || {}).rev || 0)) continue;
+      const oldTitle = (n.def || {}).title;
+      if (n.mode === 'checklist') { const f = n.fields = n.fields || {};
+        if (n.template === 'fire_alarm') { if (!f.panel_location && f.area) f.panel_location = f.area; if (f.panel_type === 'Stand-alone Panel') f.panel_type = 'Main Panel'; }
+        const keep = new Set((nd.fields || []).map(x => x.key)); Object.keys(f).forEach(k => { if (!keep.has(k)) delete f[k]; }); }
+      if (n.mode === 'table') { const now = new Set((nd.columns || []).map(c => c.key)); const gone = ((n.def || {}).columns || []).map(c => c.key).filter(k => !now.has(k)); // only the removed columns are dropped
+        n.rows = (n.rows || []).map(r => { const o = { ...r }; gone.forEach(k => delete o[k]); return o; }); }
+      n.def = clone(nd); if (!n.title || n.title === oldTitle) n.title = nd.title; changed = true;
+    }
+    return changed;
+  },
   repeatSections(sections, keep) {
-    return clone(sections).map(n => { n.key = Math.random().toString(36).slice(2, 12);
+    const out = clone(sections); this.upDefs(out);
+    return out.map(n => { n.key = Math.random().toString(36).slice(2, 12);
       if (!keep) { n.comments = ''; n.corrective = ''; if (n.mode === 'table') n.rows = (n.rows || []).map(row => { const o = { k: row.k }; (n.def.columns || []).forEach(c => { if ((c.type === 'code' || c.registry || ['floor', 'location', 'level', 'qty', 'delay', 'kind', 'valve_pos', 'mounting'].includes(c.key)) && row[c.key] != null) o[c.key] = row[c.key]; }); return o; });
         if (n.mode === 'checklist') n.answers = {}; if (n.mode === 'form') { n.values = {}; n.lines = {}; n.answers = {}; } }
       return n; });
@@ -192,9 +210,9 @@ DF.Local = {
     if ((mem.reports.get(id) || {}).type === 'checklist') err('A site checklist is not submitted. Start a report from it.');
     if (CLOUD && act !== 'submit' && !this.me().perms.includes('reports.approve')) err('Only the administrator can approve or return reports', 403);
     const r = mem.reports.get(id); const to = { submit: 'submitted', approve: 'approved', return: 'draft' }[act];
-    const n = { ...r, status: to, updated_at: nowSql(), approved_by_name: act === 'approve' ? this.me().name : act === 'return' ? null : r.approved_by_name, approved_at: act === 'approve' ? nowSql() : r.approved_at };
+    const n = { ...r, ...(act === 'submit' ? { submitted_once: true, submitted_at: nowSql() } : {}), status: to, updated_at: nowSql(), approved_by_name: act === 'approve' ? this.me().name : act === 'return' ? null : r.approved_by_name, approved_at: act === 'approve' ? nowSql() : r.approved_at };
     await put('reports', n); await this.snapshot(n, { submit: 'submitted', approve: 'approved', return: 'returned' }[act], clean(body.note)); this.log(act + '_report', 'report', id, n.report_no);
-    if (CLOUD && window.DF_OPEN) { if (act === 'submit') DF.Cloud.queue(n).catch(e => console.warn('queue', e)); else DF.Cloud.unqueue(id); } // supervisor's Approvals list
+    if (CLOUD && window.DF_OPEN) { if (act === 'submit') { DF.Cloud.queue(n).catch(e => console.warn('queue', e)); DF.Cloud.submitted(n); } else DF.Cloud.unqueue(id); } // supervisor's Approvals list
     return this.getReport(id);
   },
   async getReport(id) {
@@ -216,13 +234,16 @@ DF.Local = {
   },
   listReports(q) {
     const s = (q.q || '').toLowerCase();
+    // Service Reports folder: every visit that has a Service Report (the client-signed page), whatever the report type
+    const hasSvc = r => { const v = (r.header || {}).service; return !!(v && Object.keys(v).length); };
+    const svc = q.type === 'service';
     let rows = all('reports').filter(r => !r.deleted && r.type !== 'checklist').map(r => ({ ...r, site_name: (mem.sites.get(r.site_id) || {}).name, client_name: (mem.clients.get(r.client_id) || {}).name }))
-      .filter(r => (!q.type || r.type === q.type) && (!q.status || (q.status === 'pending' ? r.status !== 'approved' : r.status === q.status)) && (!q.site_id || r.site_id === +q.site_id)
+      .filter(r => (svc ? hasSvc(r) : (!q.type || r.type === q.type)) && (!q.status || (q.status === 'pending' ? r.status !== 'approved' : r.status === q.status)) && (!q.site_id || r.site_id === +q.site_id)
         && (!q.from || (r.inspection_date || '') >= q.from) && (!q.to || (r.inspection_date || '') <= q.to) && (!q.category || (',' + r.categories + ',').includes(',' + q.category + ','))
         && (!s || [r.report_no, r.site_name, r.client_name, r.title].join(' ').toLowerCase().includes(s)))
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     const off = +q.offset || 0, lim = +q.limit || 50;
-    return { total: rows.length, rows: rows.slice(off, off + lim).map(({ header, sections, defects, ...r }) => r) };
+    return { total: rows.length, rows: rows.slice(off, off + lim).map(({ header, sections, defects, ...r }) => ({ ...r, svc_client: (((header || {}).service || {}).client || {}).name || '', svc_signed: !!((((header || {}).service || {}).client || {}).img) })) };
   },
   dashboard(q) {
     const rs = all('reports').filter(r => !r.deleted && r.type !== 'checklist' && (!q.from || (r.inspection_date || '') >= q.from) && (!q.to || (r.inspection_date || '') <= q.to));

@@ -41,7 +41,7 @@ function rowDefects(sec, row) {
 }
 function sectionDefects(sec) {
   if (sec.mode === 'table') return (sec.rows || []).filter(r => rowDefects(sec, r)).length;
-  if (sec.mode === 'checklist') { const good = sec.def.goodOptions || ['Yes', 'N/A']; return (sec.def.items || []).filter(it => { const a = sec.answers[it.id]; return a && a.value && !good.includes(a.value); }).length; }
+  if (sec.mode === 'checklist') return (sec.def.items || []).filter(it => DFItem.bad(sec.def, it, sec.answers[it.id])).length;
   return 0;
 }
 function sectionProgress(sec) {
@@ -185,6 +185,8 @@ DF.route('/report/:id', async ({ id }) => {
   if (!rep.can || !rep.can.edit) return DF.go(`/report/${id}/view`);
   DF.shell(rep.type === 'ppm' || rep.type === 'checklist' ? 'ppm' : rep.type);
   Ed.rep = rep; Ed.dirty = false; Ed.pendingPhotos = []; Ed.base = rep._serverSnap || snap(rep); delete rep._serverSnap; startSync();
+  // a site checklist made before an app update gets the improved checklist layout (saved like any change)
+  if (rep.type === 'checklist' && DF.Local && DF.Local.upDefs && DF.Local.upDefs(rep.sections)) setTimeout(() => { if (Ed.rep === rep) markDirty(); }, 0);
   DF.setLeaveGuard(async () => { if (Ed.dirty && Ed.rep.id) { await save({ silent: true }); if (!Ed.dirty) return true; } return !Ed.dirty || await confirmDlg('You have unsaved changes. Leave without saving? (A copy is kept on this device.)', { ok: 'Leave', danger: true }); });
   renderEditor();
   // cabinets imported earlier without a number get one now (FHC-01, FHC-02… after the highest number already used)
@@ -231,7 +233,7 @@ function renderBar() {
   }
   const defects = r.sections.reduce((a, s) => a + sectionDefects(s), 0);
   el.innerHTML = `<a class="btn ghost icon" href="#/reports/${r.type}" title="Back">${ic('back')}</a>
-    <div class="grow" style="min-width:0;flex-basis:100px"><div class="row nowrap" style="gap:6px"><b class="ellipsis">${esc(r.report_no || 'New report')}</b><span class="badge ${r.status}">${r.status}</span>${r.localId && !r.id ? '<span class="badge pending">offline</span>' : ''}</div>
+    <div class="grow" style="min-width:0;flex-basis:100px"><div class="row nowrap" style="gap:6px"><b class="ellipsis">${esc(DF.repNo(r) || "New report")}</b><span class="badge ${r.status}">${r.status}</span>${r.localId && !r.id ? '<span class="badge pending">offline</span>' : ''}</div>
     <div class="xs muted ellipsis"><span id="saveState">${Ed.dirty ? 'Unsaved changes' : 'All changes saved'}</span> · ${defects ? `<b style="color:var(--bad)">${defects} deficienc${defects > 1 ? 'ies' : 'y'}</b>` : 'no deficiencies'}</div></div>
     <span id="editors" class="badge active hidden" title="Also working on this report"></span>
     <button class="btn ${Ed.dirty ? 'primary' : ''}" id="saveBtn">${ic('save')}<span class="hide-m">Save</span></button>
@@ -243,14 +245,74 @@ function renderBar() {
   $('#pvBtn').onclick = async () => { if (await ensureSaved()) DF.go(`/report/${Ed.rep.id}/view`); };
   if ($('#subBtn')) $('#subBtn').onclick = async () => {
     if (!(await ensureSaved())) return;
-    const d = r.sections.reduce((a, s) => a + sectionDefects(s), 0);
-    if (!(await confirmDlg(`Submit <b>${esc(r.report_no)}</b> for approval?${d ? `<br><br>This report has <b>${d}</b> deficiency item(s).` : ''}`, { ok: 'Submit report' }))) return;
+    if (!(await submitDlg(r))) return;
     await statusAction('submit');
     if (r.type === 'ppm') DF.offerChecklistUpdate(r);
   };
   if ($('#apBtn')) $('#apBtn').onclick = async () => { if (!(await ensureSaved())) return; const note = await promptDlg('Approve report', { label: 'Approval note (optional)', textarea: true, ok: 'Approve' }); if (note !== null) await statusAction('approve', { note }); };
   $('#moreBtn').onclick = moreMenu;
 }
+// ------------------------------------------------------------------ warning before Submit (English / Arabic, by the app language)
+const SUBMIT_TO = 'Mohamed Samy (Administrator)', SUBMIT_TO_AR = 'محمد سامي (المدير)';
+function unansweredItems(r) {
+  const out = [];
+  (r.sections || []).forEach(sec => { const t = sec.title || (sec.def && sec.def.name) || '';
+    if (sec.mode === 'checklist') (sec.def.items || []).forEach((it, i) => { const a = sec.answers[it.id] || {};
+      const rd = it.readings && it.readings.length && it.readings.every(k => String((a.readings || {})[k.key || k] || '').trim());
+      if (!a.value && !rd) out.push(`${t} – ${i + 1}. ${it.text || it.label || ''}`); });
+    else if (sec.mode === 'table') { const checks = (sec.def.columns || []).filter(c => c.type === 'check');
+      (sec.rows || []).forEach((row, i) => { if (checks.length && !checks.every(c => row[c.key])) out.push(`${t} – ${row.code || row.name || row.location || 'row ' + (i + 1)}`); }); } });
+  return out;
+}
+async function submitDlg(r) {
+  let ar = false; try { ar = (localStorage.getItem('dfs_lang') || 'ar') === 'ar'; } catch {}
+  const T = ar ? {
+    title: 'إرسال التقرير للاعتماد', to: 'سيتم إرسال هذا التقرير إلى', lock: 'بعد الاعتماد لا يمكن تعديل التقرير أو حذفه.',
+    check: 'يرجى مراجعة التقرير مرة أخرى قبل الإرسال، فقد تؤدي مشاكل الشبكة إلى عدم حفظ بعض الإجابات أو الصور.', pv: 'مراجعة التقرير (معاينة)',
+    autoH: 'فحص تلقائي', pendOk: 'تم رفع جميع التغييرات', pendBad: n => `${n} تغيير بانتظار الإنترنت`,
+    unOk: 'تمت الإجابة على جميع البنود', unBad: n => `${n} بند بدون إجابة:`, more: n => `و ${n} بنود أخرى`,
+    ph: n => `${n} صورة مرفوعة`, phPend: n => ` (${n} بانتظار الرفع)`, def: n => n ? `${n} ملاحظة / عطل` : 'لا توجد ملاحظات',
+    tick: 'لقد راجعت التقرير', send: 'إرسال', cancel: 'إلغاء',
+    wait: 'لا يمكن الإرسال الآن: بعض التغييرات ما زالت على الهاتف بانتظار الإنترنت. التقرير محفوظ بأمان على هذا الهاتف وسيُرفع تلقائياً عند عودة الإنترنت، ثم يمكنك الإرسال.', to2: SUBMIT_TO_AR
+  } : {
+    title: 'Submit report for approval', to: 'This report will be sent to', lock: 'After approval the report cannot be changed or deleted.',
+    check: 'Please check the report again before you submit. Network problems can stop some answers or photos from saving.', pv: 'Check report (preview)',
+    autoH: 'Automatic check', pendOk: 'All changes are uploaded', pendBad: n => `${n} change(s) waiting for internet`,
+    unOk: 'All items answered', unBad: n => `${n} item(s) not answered:`, more: n => `and ${n} more`,
+    ph: n => `${n} photo(s) uploaded`, phPend: n => ` (${n} waiting to upload)`, def: n => n ? `${n} deficiency item(s)` : 'No deficiencies',
+    tick: 'I have checked the report', send: 'Submit', cancel: 'Cancel',
+    wait: 'You cannot submit yet: some changes are still on this phone waiting for internet. The report is safe on this phone and uploads by itself when the internet is back – then submit.', to2: SUBMIT_TO
+  };
+  const un = unansweredItems(r), defs = r.sections.reduce((a, s) => a + sectionDefects(s), 0);
+  const photos = (r.attachments || []).filter(a => /^image/.test(a.mime || '')).length;
+  const pendCount = async () => { let n = 0; try { if (window.DF_CLOUD && DF.Cloud && DF.Cloud.pendingCount) n = await DF.Cloud.pendingCount(); } catch {} return n + ((Ed.pendingPhotos || []).length); };
+  const li = (ok, txt, extra = '') => `<div class="sd-li ${ok ? 'ok' : 'bad'}"><span>${ok ? '✓' : '!'}</span><div>${txt}${extra}</div></div>`;
+  return new Promise(res => {
+    let done = false, pend = 0, timer = null;
+    const m = modal({ title: T.title, cls: 'submit-dlg', body: '', foot: `<button class="btn" data-close>${T.cancel}</button><button class="btn navy" id="sdGo" disabled>${ic('send')} ${T.send}</button>`,
+      onClose: () => { clearInterval(timer); if (!done) res(false); } });
+    m.el.querySelector('.modal').setAttribute('dir', ar ? 'rtl' : 'ltr');
+    const draw = () => {
+      m.body.innerHTML = `<div class="sd-to">${ic('send')}<div>${T.to}<br><b>${T.to2}</b><div class="xs muted" dir="ltr">${esc(DF.repNo(r))} · ${esc(r.site_name || '')}</div></div></div>
+        <div class="sd-warn">⚠ ${T.lock}</div>
+        <div class="sd-info">${T.check}<div style="margin-top:8px"><button class="btn sm" id="sdPv">${ic('eye')} ${T.pv}</button></div></div>
+        <div class="sd-h">${T.autoH}</div>
+        ${li(!pend, pend ? T.pendBad(pend) : T.pendOk)}
+        ${li(!un.length, un.length ? T.unBad(un.length) : T.unOk, un.length ? `<ul class="sd-un" dir="ltr">${un.slice(0, 8).map(x => `<li>${esc(x)}</li>`).join('')}${un.length > 8 ? `<li class="muted">${T.more(un.length - 8)}</li>` : ''}</ul>` : '')}
+        ${li(true, T.ph(photos), (Ed.pendingPhotos || []).length ? T.phPend(Ed.pendingPhotos.length) : '')}
+        ${li(!defs, T.def(defs))}
+        ${pend ? `<div class="sd-block" id="sdWait">${T.wait}</div>` : ''}
+        <label class="sd-tick"><input type="checkbox" id="sdTick" ${m._tick ? 'checked' : ''} ${pend ? 'disabled' : ''}> <b>${T.tick}</b></label>`;
+      const go = $('#sdGo', m.el); const tick = $('#sdTick', m.el);
+      const upd = () => { go.disabled = !!pend || !tick.checked; }; tick.onchange = () => { m._tick = tick.checked; upd(); }; upd();
+      $('#sdPv', m.el).onclick = () => { m.close(); DF.go(`/report/${r.id}/view`); };
+    };
+    const refresh = async () => { const n = await pendCount(); if (n !== pend || !m.body.innerHTML) { pend = n; if (pend) m._tick = false; draw(); } };
+    $('#sdGo', m.el).onclick = async () => { if (await pendCount()) { refresh(); return; } done = true; clearInterval(timer); m.el.remove(); res(true); };
+    refresh(); timer = setInterval(refresh, 2000);
+  });
+}
+DF.submitDlg = submitDlg; DF.unansweredItems = unansweredItems;
 async function statusAction(act, body = {}) {
   try { const rep = await api('POST', `/api/reports/${Ed.rep.id}/${act}`, body); Object.assign(Ed.rep, { status: rep.status, version: rep.version, updated_at: rep.updated_at }); toast({ submit: 'Report submitted for approval', approve: 'Report approved', return: 'Report returned to draft' }[act]); renderBar(); }
   catch (e) { toast(e.message, 'err'); }
@@ -289,7 +351,7 @@ function moreMenu() {
     r.can.share && ['share', window.DF_LOCAL ? 'Share PDF (WhatsApp, email…)' : 'Share secure link / send PDF', 'share'], r.can.share && !window.DF_LOCAL && ['forward', 'Forward to a colleague', 'send'],
     ['next', 'Start next inspection from this report', 'copy'], r.type === 'ppm' && ['tochk', 'Save as the site checklist', 'tpl'], ['history', 'Report history & versions', 'hist'],
     r.status !== 'draft' && r.can.approve && ['return', 'Return to draft (for correction)', 'back'],
-    r.can.delete && ['delete', 'Delete report', 'trash'],
+    r.can.delete && !(window.DF_OPEN && r.status !== 'draft' && !(DF.Cloud && DF.Cloud.sup)) && ['delete', 'Delete report', 'trash'],
   ].filter(Boolean);
   const m = modal({ title: 'Report actions', body: `<div class="stack">${items.map(i => `<button class="btn block ${i[0] === 'delete' ? 'danger' : ''}" style="justify-content:flex-start" data-a="${i[0]}">${ic(i[2])} ${i[1]}</button>`).join('')}</div>`, foot: false });
   $$('[data-a]', m.el).forEach(b => b.onclick = async () => {
@@ -304,7 +366,7 @@ function moreMenu() {
     if (a === 'return') { const note = await promptDlg('Return to draft', { label: 'Reason / corrections needed', textarea: true, ok: 'Return' }); if (note !== null) statusAction('return', { note }); }
     if (a === 'next') { if (await ensureSaved()) DF.repeatReport(Ed.rep.id, Ed.rep.report_no); }
     if (a === 'tochk') { if (await ensureSaved()) DF.saveAsChecklist(Ed.rep); }
-    if (a === 'delete' && await confirmDlg(`Delete report <b>${esc(r.report_no)}</b>? This cannot be undone by regular users.`, { danger: true, ok: 'Delete' })) {
+    if (a === 'delete' && await confirmDlg(`Delete report <b>${esc(DF.repNo(r))}</b>? This cannot be undone by regular users.`, { danger: true, ok: 'Delete' })) {
       await api('DELETE', '/api/reports/' + r.id); Ed.dirty = false; DF.setLeaveGuard(null); localStorage.removeItem('dfs_draft:' + r.id); toast('Report deleted'); DF.go('/reports/' + r.type);
     }
   });
@@ -397,7 +459,7 @@ function renderGeneral() {
     <div class="grid g3"><div class="field"><label class="f">Site Name</label><select class="inp" id="gSite">${S.sites.map(s => `<option value="${s.id}" ${s.id === r.site_id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
       ${f('client_name', 'Client / Company', 'placeholder="Type client or company name"')}${f('site_location', 'Site Location / Address')}</div>
     <div class="grid g4"><div class="field"><label class="f">Inspection Date</label><input class="inp" type="date" data-h="inspection_date" value="${esc(h.inspection_date || '')}"></div>
-      ${ppm ? `<div class="field"><label class="f">Frequency</label><select class="inp" data-h="frequency">${FREQ.map(x => `<option ${h.frequency === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>` : `<div class="field"><label class="f">Report Title</label><input class="inp" id="gTitle" value="${esc(r.title || '')}"></div>`}
+      ${ppm ? `<div class="field"><label class="f">Frequency</label><div class="freq-pick">${FREQ.map(x => `<label><input type="radio" name="freqR" data-h="frequency" value="${x}" ${(FREQ.find(f => f.toLowerCase() === String(h.frequency || '').toLowerCase()) || 'Monthly') === x ? 'checked' : ''}>${x}</label>`).join('')}</div></div>` : `<div class="field"><label class="f">Report Title</label><input class="inp" id="gTitle" value="${esc(r.title || '')}"></div>`}
       <div class="field" style="grid-column:span 2"><label class="f">Inspector / Engineer Name</label><input class="inp" data-h="engineer" list="people" value="${esc(h.engineer || h.inspector || '')}"></div></div>
     <div class="grid g3">${f('technician1', 'Technician-1 Name', 'list="people"')}${f('technician2', 'Technician-2 Name', 'list="people"')}<div class="field"><label class="f">Report No. / Version</label><input class="inp" readonly value="${esc(r.report_no || '')} · v${r.version || 1}"></div></div>
     <div class="field"><label class="f">Additional Remarks</label><textarea class="inp" data-h="remarks" rows="2">${esc(h.remarks || '')}</textarea></div>
@@ -676,7 +738,13 @@ function openRow(sec, row) {
 function renderChecklist(sec, body) {
   const d = sec.def; const opts = d.options || ['Yes', 'No', 'N/A']; const good = d.goodOptions || ['Yes', 'N/A'];
   const groups = []; (d.items || []).forEach(it => { let g = groups.find(x => x.name === (it.group || '')); if (!g) groups.push(g = { name: it.group || '', items: [] }); g.items.push(it); });
-  const cls = (o, on) => on ? 'on ' + (good.includes(o) ? (/n\/?a|not app/i.test(o) ? 'na' : 'good') : 'bad') : '';
+  const itemOf = id => (d.items || []).find(x => x.id === id) || {};
+  const cls = (o, on, it) => on ? 'on ' + (DFItem.goodList(d, it).includes(o) ? (/n\/?a|not app/i.test(o) ? 'na' : 'good') : 'bad') : '';
+  // one item's answer area: its own choices (or number readings), and a "next action" choice when there is a fault
+  const answerHtml = (it, a) => it.readings
+    ? `<div class="opts rds">${it.readings.map(r => `<label class="rd"><span>${esc(r.label)}</span><input class="inp" inputmode="decimal" data-rd="${r.key}" value="${esc(a[r.key] || '')}"></label>`).join('')}</div>`
+    : `<div class="opts"><div class="seg big">${DFItem.opts(d, it).map(o => `<button type="button" class="${cls(o, a.value === o, it)}" data-v="${esc(o)}"><b class="sym">${/n\/?a|not app/i.test(o) ? '—' : DFItem.goodList(d, it).includes(o) ? '✓' : '✗'}</b> <span>${esc(o)}</span></button>`).join('')}</div>
+       ${it.actions ? `<select class="inp act" data-act ${DFItem.bad(d, it, a) ? '' : 'hidden'}><option value="">Next action…</option>${it.actions.map(x => `<option ${a.action === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>` : ''}</div>`;
   if (Ed.rep.type === 'checklist') { // site checklist: only the panel / system details – the Yes/No items are answered in the monthly report
     body.innerHTML = `${(d.fields || []).length ? `<div class="card-b grid g3">${d.fields.map(f => `<div class="field"><label class="f">${esc(f.label)}</label>${f.type === 'select' ? `<select class="inp" data-f="${f.key}"><option></option>${f.options.map(o => `<option ${sec.fields[f.key] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>` : `<input class="inp" data-f="${f.key}" value="${esc(sec.fields[f.key] || '')}">`}</div>`).join('')}</div>` : ''}
       <div class="card-b small muted" style="border-top:1px solid var(--line-2)">${ic('tpl')} <span>${(d.items || []).length} NFPA check items – answered in the monthly report, not here.</span></div>`;
@@ -686,25 +754,36 @@ function renderChecklist(sec, body) {
   let n = 0;
   body.innerHTML = `${(d.fields || []).length ? `<div class="card-b grid g3" style="border-bottom:1px solid var(--line-2)">${d.fields.map(f => `<div class="field"><label class="f">${esc(f.label)}</label>${f.type === 'select' ? `<select class="inp" data-f="${f.key}"><option></option>${f.options.map(o => `<option ${sec.fields[f.key] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>` : `<input class="inp" ${f.type === 'date' ? 'type="date"' : ''} data-f="${f.key}" value="${esc(sec.fields[f.key] || '')}">`}</div>`).join('')}</div>` : ''}
     <div class="sec-tools"><button class="btn sm" data-all="${esc(opts[0])}">${ic('check')} Mark all “${esc(opts[0])}”</button><button class="btn sm ghost" data-clear>Clear answers</button></div>
-    ${groups.map(g => `${g.name ? `<div class="grp-h">${esc(g.name)}</div>` : ''}${g.items.map(it => { n++; const a = sec.answers[it.id] || {}; return `<div class="ci ${a.value && !good.includes(a.value) ? 'bad' : ''}" data-i="${it.id}"><div class="num">${n}</div><div class="txt">${esc(it.text)}</div>
-      <div class="opts"><div class="seg big">${opts.map(o => `<button type="button" class="${cls(o, a.value === o)}" data-v="${esc(o)}"><b class="sym">${/n\/?a|not app/i.test(o) ? '—' : good.includes(o) ? '✓' : '✗'}</b> <span>${esc(o)}</span></button>`).join('')}</div></div>
+    ${groups.map(g => `${g.name ? `<div class="grp-h">${esc(g.name)}</div>` : ''}${g.items.map(it => { n++; const a = sec.answers[it.id] || {}; return `<div class="ci ${DFItem.bad(d, it, a) ? 'bad' : ''}" data-i="${it.id}"><div class="num">${n}</div><div class="txt">${esc(it.text)}</div>
+      ${answerHtml(it, a)}
       <div class="rem"><input class="inp" data-rem placeholder="${it.reading ? 'Reading / remarks' : 'Remarks'}" value="${esc(a.remarks || '')}"></div></div>`; }).join('')}`).join('')}
-    <div class="card-b stack" style="border-top:1px solid var(--line-2)"><div><label class="f">Comments</label><textarea class="inp" data-sc="comments" rows="2">${esc(sec.comments || '')}</textarea></div>
+    <div class="card-b stack" style="border-top:1px solid var(--line-2)"><div><label class="f">${esc(d.commentsLabel || 'Comments')}</label><textarea class="inp" data-sc="comments" rows="2">${esc(sec.comments || '')}</textarea></div>
     ${d.correctiveActions ? `<div><label class="f">Corrective actions / recommendations</label><textarea class="inp" data-sc="corrective" rows="2">${esc(sec.corrective || '')}</textarea></div>` : ''}
     <div class="row"><button class="btn sm" data-ph>${ic('cam')} Photos for this section</button><span class="small muted" data-phc></span></div></div>`;
   body.onclick = async e => {
-    const b = e.target.closest('[data-v]'); if (b) { const ci = b.closest('[data-i]'); const id = ci.dataset.i; const a = sec.answers[id] = sec.answers[id] || {}; a.value = a.value === b.dataset.v ? '' : b.dataset.v;
-      $$('[data-v]', ci).forEach(x => x.className = cls(x.dataset.v, a.value === x.dataset.v)); ci.classList.toggle('bad', !!a.value && !good.includes(a.value)); markDirty(); refreshSectionHead(sec); return; }
-    if (e.target.closest('[data-all]')) { const v = e.target.closest('[data-all]').dataset.all; (d.items || []).forEach(it => { const a = sec.answers[it.id] = sec.answers[it.id] || {}; if (!a.value) a.value = v; }); markDirty(); renderChecklist(sec, body); refreshSectionHead(sec); return; }
+    const b = e.target.closest('[data-v]'); if (b) { const ci = b.closest('[data-i]'); const id = ci.dataset.i; const it = itemOf(id); const a = sec.answers[id] = sec.answers[id] || {}; a.value = a.value === b.dataset.v ? '' : b.dataset.v;
+      if (!DFItem.bad(d, it, a)) delete a.action;
+      // an item that follows this one (e.g. item 22 "Trouble" when item 5 has a fault remaining)
+      const follow = (d.items || []).filter(x => x.autoFrom && x.autoFrom.item === id); let redraw = false;
+      follow.forEach(f => { if (a.value === f.autoFrom.when) { const fa = sec.answers[f.id] = sec.answers[f.id] || {}; fa.value = f.autoFrom.set; if (a.action && !fa.action) fa.action = a.action; redraw = true; } });
+      if (redraw) { markDirty(); renderChecklist(sec, body); refreshSectionHead(sec); return; }
+      $$('[data-v]', ci).forEach(x => x.className = cls(x.dataset.v, a.value === x.dataset.v, it)); ci.classList.toggle('bad', DFItem.bad(d, it, a));
+      const sel = $('[data-act]', ci); if (sel) { sel.hidden = !DFItem.bad(d, it, a); if (sel.hidden) sel.value = ''; }
+      markDirty(); refreshSectionHead(sec); return; }
+    if (e.target.closest('[data-all]')) { const v = e.target.closest('[data-all]').dataset.all; (d.items || []).forEach(it => { if (it.readings) return; const a = sec.answers[it.id] = sec.answers[it.id] || {}; if (!a.value) a.value = DFItem.opts(d, it).includes(v) ? v : DFItem.goodList(d, it)[0]; }); markDirty(); renderChecklist(sec, body); refreshSectionHead(sec); return; }
     if (e.target.closest('[data-clear]') && await confirmDlg('Clear all answers in this section?', { ok: 'Clear', danger: true })) { sec.answers = {}; markDirty(); renderChecklist(sec, body); refreshSectionHead(sec); return; }
     if (e.target.closest('[data-ph]')) { const m = modal({ title: 'Photos – ' + esc(sec.title), wide: true, body: '<div data-photos></div>', foot: '<button class="btn primary" data-close>Done</button>', onClose: () => renderChecklist(sec, body) }); photoArea($('[data-photos]', m.body), { section_key: sec.key, row_key: 'sec-' + sec.key }); }
   };
   body.oninput = e => {
     if (e.target.dataset.rem !== undefined) { const id = e.target.closest('[data-i]').dataset.i; (sec.answers[id] = sec.answers[id] || {}).remarks = e.target.value; markDirty(); }
+    if (e.target.dataset.rd) { const id = e.target.closest('[data-i]').dataset.i; const it = itemOf(id); const a = sec.answers[id] = sec.answers[id] || {}; a[e.target.dataset.rd] = e.target.value.trim(); a.value = DFItem.readingText(it, a); markDirty(); refreshSectionHead(sec); }
     if (e.target.dataset.f) { sec.fields[e.target.dataset.f] = e.target.value; markDirty(); }
     if (e.target.dataset.sc) { sec[e.target.dataset.sc] = e.target.value; markDirty(); }
   };
-  body.onchange = e => { if (e.target.dataset.f) { sec.fields[e.target.dataset.f] = e.target.value; markDirty(); } };
+  body.onchange = e => { if (e.target.dataset.f) { sec.fields[e.target.dataset.f] = e.target.value; markDirty(); }
+    if (e.target.dataset.act !== undefined) { const id = e.target.closest('[data-i]').dataset.i; const a = sec.answers[id] = sec.answers[id] || {}; a.action = e.target.value;
+      (d.items || []).filter(x => x.autoFrom && x.autoFrom.item === id).forEach(f => { const fa = sec.answers[f.id]; if (fa && fa.value === f.autoFrom.set) { fa.action = a.action; const fs = $(`[data-i="${f.id}"] [data-act]`, body); if (fs) fs.value = a.action; } });
+      markDirty(); } };
   const c = Ed.rep.attachments.filter(a => a.row_key === 'sec-' + sec.key).length; $('[data-phc]', body).textContent = c ? `${c} photo(s)` : '';
 }
 
@@ -789,15 +868,16 @@ function renderSigs() {
   const dfs = (Ed.rep.header.service || {}).df || {};
   const box = (k, label) => { const s = sig[k] || {}; if (k === 'staff' && !s.img && dfs.img) return `<div class="sig-box"><div class="row"><b class="small grow">${esc(label)}</b><button class="btn sm" data-sig="staff">${ic('sign')} Sign here instead</button></div><img src="${dfs.img}" alt="signature"><div class="small"><b>${esc(dfs.name || '')}</b></div><div class="xs muted">Signed on the Service Report · ${fmtDate(dfs.date, true)}</div></div>`; return `<div class="sig-box"><div class="row"><b class="small grow">${esc(label)}</b><button class="btn sm" data-sig="${k}">${ic('sign')} ${s.img ? 'Re-sign' : 'Sign'}</button>${s.img ? `<button class="btn sm ghost" data-unsig="${k}">${ic('x')}</button>` : ''}</div>
     ${s.img ? `<img src="${s.img}" alt="signature"><div class="small"><b>${esc(s.name || '')}</b>${s.position ? ' · ' + esc(s.position) : ''}</div><div class="xs muted">${fmtDate(s.date, true)}</div>` : '<div class="small muted" style="margin-top:10px">Not signed yet</div>'}</div>`; };
-  const h = Ed.rep.header; const svc = (h.service || {}).client || {}; const mode = h.cust_sig || 'auto';
-  const custBox = mode === 'none' ? `<div class="sig-box"><div class="row"><b class="small grow">${esc(c.customer_signature_label || "Customer's Signature")}</b></div><div class="small muted" style="margin-top:10px">Not required for this report.</div></div>`
-    : (mode !== 'here' && !sig.customer && svc.img) || mode === 'service' ? `<div class="sig-box"><div class="row"><b class="small grow">${esc(c.customer_signature_label || "Customer's Signature")}</b></div>${svc.img ? `<img src="${svc.img}" alt="signature"><div class="small"><b>${esc(svc.name || '')}</b>${svc.position ? ' · ' + esc(svc.position) : ''}</div><div class="xs muted">Signed on the Service Report · ${fmtDate(svc.date, true)}</div>` : '<div class="small muted" style="margin-top:10px">The customer has not signed the Service Report yet.</div>'}</div>`
-    : box('customer', c.customer_signature_label || "Customer's Signature");
+  const h = Ed.rep.header; const svc = (h.service || {}).client || {}; const copy = h.cust_sig === 'service';
+  const custLabel = esc(c.customer_signature_label || "Customer's Signature");
+  const custBox = copy ? `<div class="sig-box"><div class="row"><b class="small grow">${custLabel}</b></div>${svc.img ? `<img src="${svc.img}" alt="signature"><div class="small"><b>${esc(svc.name || '')}</b>${svc.position ? ' · ' + esc(svc.position) : ''}</div><div class="xs muted">Copied from the Service Report · ${fmtDate(svc.date, true)}</div>` : '<div class="small muted" style="margin-top:10px">The customer has not signed the Service Report yet.</div>'}</div>`
+    : sig.customer ? box('customer', c.customer_signature_label || "Customer's Signature")
+    : `<div class="sig-box"><div class="row"><b class="small grow">${custLabel}</b></div><div class="small muted" style="margin-top:10px">Left blank – the client signs and stamps the printed report by hand.</div></div>`;
   $('#sigCard').innerHTML = `<div class="card-h"><span class="ttl">Signatures</span><span class="small muted">Sign on the phone screen with your finger</span></div>
     ${Ed.rep.type !== 'checklist' ? `<div class="card-b svc-cta"><div class="grow" style="min-width:200px"><b>Service Report</b><div class="small muted">One page for today's visit – the customer signs it on site. The PPM report is sent later.</div></div><button class="btn navy lg" id="goSvc">${ic('sign')} <span>${svc.img ? 'Open Service Report (signed)' : 'Service Report – customer signs'}</span></button></div>` : ''}
     <div class="card-b grid g2">${box('staff', c.staff_signature_label || 'DFFS Staff Signature')}${custBox}</div>
-    <div class="card-b" style="padding-top:0"><label class="f">Customer signature on this PPM report</label><select class="inp" id="custMode"><option value="auto" ${mode === 'auto' ? 'selected' : ''}>Automatic – use the Service Report signature if the customer is not here</option><option value="here" ${mode === 'here' ? 'selected' : ''}>Customer signs on this report</option><option value="service" ${mode === 'service' ? 'selected' : ''}>Use the signature from the Service Report</option><option value="none" ${mode === 'none' ? 'selected' : ''}>Not required (inspection report by our engineer)</option></select></div>`;
-  $('#custMode').onchange = e => { h.cust_sig = e.target.value; markDirty(); renderSigs(); };
+    <div class="card-b" style="padding-top:0"><label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="custCopy" ${copy ? 'checked' : ''} style="width:18px;height:18px"><span>Copy client signature from Service Report</span></label><div class="xs muted">Leave unticked: the PPM report goes out with the client's box blank for a hand signature.</div></div>`;
+  $('#custCopy').onchange = e => { h.cust_sig = e.target.checked ? 'service' : 'blank'; markDirty(); renderSigs(); };
   if ($('#goSvc')) $('#goSvc').onclick = async () => { if (await ensureSaved()) DF.go(`/report/${Ed.rep.id}/service`); };
   $$('[data-sig]', $('#sigCard')).forEach(b => b.onclick = () => signDialog(b.dataset.sig));
   $$('[data-unsig]', $('#sigCard')).forEach(b => b.onclick = () => { delete sig[b.dataset.unsig]; markDirty(); renderSigs(); });
@@ -877,11 +957,11 @@ function sectionsFromImport(res, chosen) {
     const sec = newSection(tpl, g.unit ? { unit: g.unit } : {});
     if (g.native) { // PDF made by this app: rows already use the app's own fields
       if (g.title) sec.title = g.title;
-      if (tpl.mode === 'checklist') { sec.fields = { ...(g.fields || {}) }; if (g.unit && !sec.fields.area && sec.def.fields && sec.def.fields.some(f => f.key === 'area')) sec.fields.area = g.unit; }
+      if (tpl.mode === 'checklist') { sec.fields = { ...(g.fields || {}) }; if (g.unit && !sec.fields.area && sec.def.fields && sec.def.fields.some(f => f.key === 'area')) sec.fields.area = g.unit; else if (g.unit && !sec.fields.panel_location && sec.def.fields && sec.def.fields.some(f => f.key === 'panel_location')) sec.fields.panel_location = g.unit; }
       if (tpl.mode === 'table') { const keep = (tpl.definition.columns || []).filter(isIdent).map(c => c.key); sec.rows = (g.rows || []).map(r => blankRow(sec, Object.fromEntries(Object.entries(r).filter(([k]) => keep.includes(k))))); }
       out.push(sec); continue;
     }
-    if (tpl.mode === 'checklist') { if (g.unit && sec.def.fields && sec.def.fields.some(f => f.key === 'area')) sec.fields.area = g.unit; out.push(sec); continue; }
+    if (tpl.mode === 'checklist') { if (g.unit && sec.def.fields && sec.def.fields.some(f => f.key === 'area')) sec.fields.area = g.unit; else if (g.unit && sec.def.fields && sec.def.fields.some(f => f.key === 'panel_location')) sec.fields.panel_location = g.unit; out.push(sec); continue; }
     let cab = 0; // old reports without cabinet numbers (only "number of FHR/landing valves" per area): number them FHC-01, FHC-02…
     sec.rows = g.rows.map(r => {
       if (key === 'fire_extinguisher') return blankRow(sec, { location: [r.level, r.location].filter(Boolean).join(' – ') || r.location, type: extType(r.type) || undefined, capacity: capTxt(r.capacity) || undefined });

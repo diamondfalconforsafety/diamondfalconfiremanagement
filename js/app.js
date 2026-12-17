@@ -41,7 +41,7 @@ const P = {
   fire: 'M13.5.7s.7 2.6.7 4.7c0 2-1.3 3.7-3.4 3.7-2 0-3.5-1.7-3.5-3.7l.1-.4C5.3 7.4 4 10.6 4 14a8 8 0 0 0 16 0c0-5.4-2.6-10.2-6.5-13.3zM11.7 19c-1.8 0-3.2-1.4-3.2-3.1 0-1.6 1-2.8 2.8-3.1 1.8-.4 3.6-1.2 4.6-2.6.4 1.3.6 2.6.6 4 0 2.6-2.1 4.8-4.8 4.8z',
   bolt: 'M7 2v11h3v9l7-12h-4l4-8z', download: 'M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z', upload: 'M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z',
   doc: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z',
-  warn: 'M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z', wifi: 'M1 9l2 2c5-5 13-5 18 0l2-2C16.9 2.9 7.1 2.9 1 9zm8 8 3 3 3-3a4.2 4.2 0 0 0-6 0zm-4-4 2 2a7 7 0 0 1 10 0l2-2C15.1 9.1 8.9 9.1 5 13z',
+  warn: 'M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z', refresh: 'M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z', wifi: 'M1 9l2 2c5-5 13-5 18 0l2-2C16.9 2.9 7.1 2.9 1 9zm8 8 3 3 3-3a4.2 4.2 0 0 0-6 0zm-4-4 2 2a7 7 0 0 1 10 0l2-2C15.1 9.1 8.9 9.1 5 13z',
 };
 const ic = (n, cls = 'ic') => `<svg class="${cls}${n === 'back' ? ' flipx' : ''}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${P[n] || P.doc}"/></svg>`;
 DF.ic = ic;
@@ -58,7 +58,7 @@ function fmtDate(s, withTime) {
   if (isNaN(d)) return esc(s);
   return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + (withTime ? ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '');
 }
-const TYPE_LABEL = { ppm: 'PPM Report', emergency: 'Emergency Service', installation: 'Installation', repair: 'Repair' };
+const TYPE_LABEL = { ppm: 'PPM Report', emergency: 'Emergency Service', installation: 'Installation', repair: 'Repair', service: 'Service Report' };
 const TYPE_ICON = { ppm: 'ppm', emergency: 'emergency', installation: 'installation', repair: 'repair' };
 const ROLE_LABEL = { super_admin: 'Super Admin', admin: 'Admin', engineer: 'Engineer', inspector: 'Inspector', technician: 'Technician', employee: 'Employee' };
 const can = p => !!(S.me && S.me.perms.includes(p));
@@ -266,7 +266,7 @@ function shell(active) {
         <div class="grow ellipsis" style="font-weight:700;color:var(--navy)" id="topttl">${esc(window.DF_LANG !== 'en' && c.name_ar ? c.name_ar : c.name)}</div>
         <span id="net" class="net hidden"></span>
         <button class="btn ghost no-tr" id="langBtn" title="Language" style="font-weight:800;padding:6px 10px">${window.DF_LANG === 'en' ? 'عربي' : 'EN'}</button>
-        ${window.DF_LOCAL ? '' : `<a class="btn ghost icon" href="#/inbox" title="Inbox">${ic('bell')}<span id="unread" class="badge bad hidden" style="margin-left:-8px"></span></a>`}
+        ${window.DF_OPEN && window.DF_CLOUD ? `<a class="btn ghost icon bell-btn" href="#/notices" title="Notifications">${ic('bell')}<span id="nbell" class="nbell hidden"></span></a>` : window.DF_LOCAL ? '' : `<a class="btn ghost icon" href="#/inbox" title="Inbox">${ic('bell')}<span id="unread" class="badge bad hidden" style="margin-left:-8px"></span></a>`}
         <a class="btn ghost icon" href="#/profile" title="My profile">${ic('user')}</a>
         ${(window.DF_LOCAL && !window.DF_CLOUD) || window.DF_ART ? '' : `<button class="btn ghost icon" id="logout" title="Log out">${ic('logout')}</button>`}</header>
         <main class="page" id="page"></main></div></div>`;
@@ -277,7 +277,7 @@ function shell(active) {
   }
   const items = [
     ['sec', 'Overview'], ['dashboard', 'Dashboard', 'dash', '/dashboard'],
-    ['sec', 'Reports'], ['ppm', 'PPM Reports', 'ppm', '/reports/ppm'], ['emergency', 'Emergency Service', 'emergency', '/reports/emergency'],
+    ['sec', 'Reports'], ['ppm', 'PPM Reports', 'ppm', '/reports/ppm'], ['service', 'Service Reports', 'sign', '/reports/service'], ['emergency', 'Emergency Service', 'emergency', '/reports/emergency'],
     ['installation', 'Installation', 'installation', '/reports/installation'], ['repair', 'Repair', 'repair', '/reports/repair'], ['all', 'All Reports', 'doc', '/reports/all'],
     ['sec', 'Operations'], ['equipment', 'Equipment & QR', 'qr', '/equipment'], ['sites', 'Clients & Sites', 'site', '/sites'], ...(window.DF_LOCAL ? [] : [['inbox', 'Inbox', 'inbox', '/inbox']]),
   ];
@@ -289,10 +289,11 @@ function shell(active) {
   if (can('activity.view')) adm.push(['activity', 'Activity Log', 'log', '/admin/activity']);
   if (adm.length) items.push(['sec', 'Admin Panel'], ...adm);
   if (DF.navExtra) items.push(...DF.navExtra()); // supervisor pages, notifications (open website)
+  if (DF.navFirst) items.unshift(...DF.navFirst()); // Report File account: its pages first
   $('#nav').innerHTML = items.map(i => i[0] === 'sec' ? `<div class="sec">${i[1]}</div>` : `<a href="#${i[3]}" class="${i[0] === active ? 'on' : ''}">${ic(i[2])}<span>${i[1]}</span>${i[0] === 'users' && S.pendingUsers ? `<span class="cnt">${S.pendingUsers}</span>` : ''}${i[0] === 'inbox' && S.unread ? `<span class="cnt">${S.unread}</span>` : ''}${i[4] ? `<span class="cnt">${i[4]}</span>` : ''}</a>`).join('');
   $('#shell').classList.remove('open');
   const u = $('#unread'); if (u) { u.textContent = S.unread || ''; u.classList.toggle('hidden', !S.unread); }
-  renderNet();
+  renderNet(); if (DF.updateBell) DF.updateBell();
 }
 DF.shell = shell;
 
@@ -330,7 +331,7 @@ DF.refreshCounts = refreshCounts;
 // ------------------------------------------------------------------ public pages
 const feat = (i, t) => `<div class="feat">${ic(i)}<span>${t}</span></div>`;
 route('/', () => {
-  if (S.me || window.DF_LOCAL) return go(S.me ? '/dashboard' : '/setup');
+  if (S.me || window.DF_LOCAL) return go(S.me ? (DF.homeRoute ? DF.homeRoute() : '/dashboard') : '/setup');
   const c = S.company;
   $('#app').innerHTML = `<div class="landing"><header><img src="${esc(c.logo_url)}" alt="${esc(c.name)}"><img class="nm" src="img/name-block.png" alt="">
     <div class="right row"><a class="btn" href="#/register">Employee Registration</a><a class="btn primary" href="#/login">Login</a></div></header>
@@ -357,7 +358,7 @@ function bindForm(form, fn) {
 const fld = (name, label, type = 'text', extra = '') => `<div class="field"><label class="f">${label}</label><input class="inp" name="${name}" type="${type}" ${extra}></div>`;
 
 route('/login', () => {
-  if (S.me || window.DF_LOCAL) return go(S.me ? '/dashboard' : '/setup');
+  if (S.me || window.DF_LOCAL) return go(S.me ? (DF.homeRoute ? DF.homeRoute() : '/dashboard') : '/setup');
   authPage('Sign in to your account', `<form class="stack"><div class="msg"></div>${fld('email', 'Email', 'email', 'required autocomplete="username"')}${fld('password', 'Password', 'password', 'required autocomplete="current-password"')}
     <button class="btn primary block lg" type="submit">Login</button>
     <div class="row small"><a href="#/forgot">Forgot password?</a><a class="right" href="#/register">Employee registration</a></div>
@@ -427,7 +428,7 @@ route('/dashboard', async ({ params }) => {
   const maxM = Math.max(1, ...months.map(m => Object.values(mm[m] || {}).reduce((a, b) => a + b, 0)));
   const chart = months.map(m => { const t = mm[m] || {}; const tot = Object.values(t).reduce((a, b) => a + b, 0);
     return `<div class="col" title="${m}: ${tot} report(s)"><span class="xs muted">${tot || ''}</span><div class="stack" style="height:${(tot / maxM) * 130}px">${Object.keys(TYPE_COLORS).map(k => t[k] ? `<div style="height:${(t[k] / tot) * 100}%;background:${TYPE_COLORS[k]}"></div>` : '').join('')}</div><span class="lbl">${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+m.slice(5) - 1]}</span></div>`; }).join('');
-  $('#page').innerHTML = `
+  $('#page').innerHTML = `${DF.rfReminder ? DF.rfReminder() : ''}
     <div class="page-h"><div><h1>Welcome, ${esc(S.me.name.split(' ')[0])}</h1><div class="sub">${esc(window.DF_LOCAL ? (S.me.job_title || "") : ROLE_LABEL[S.me.role])} · ${new Date().toLocaleDateString(window.DF_LANG === 'en' ? 'en-GB' : 'ar-u-nu-latn-ca-gregory', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div></div>
       <form class="row right ${window.DF_LOCAL ? 'hidden' : ''}" id="dfilter"><input class="inp" type="date" name="from" value="${esc(from)}" style="width:auto" title="From"><input class="inp" type="date" name="to" value="${esc(to)}" style="width:auto" title="To"><button class="btn">Filter</button>${from || to ? '<a class="btn ghost" href="#/dashboard">Clear</a>' : ''}</form></div>
     ${d.counts.pendingUsers || d.counts.resetRequests ? `<div class="alert warn row" style="margin-bottom:14px">${ic('users')}<span class="grow">${d.counts.pendingUsers ? `<b>${d.counts.pendingUsers}</b> employee registration(s) awaiting approval. ` : ''}${d.counts.resetRequests ? `<b>${d.counts.resetRequests}</b> password reset request(s).` : ''}</span><a class="btn sm" href="#/admin/users">Review</a></div>` : ''}
@@ -458,17 +459,17 @@ function reportRows(rows, empty = 'No reports yet') {
   if (!rows.length) return `<div class="empty">${ic('doc')}<div>${empty}</div></div>`;
   return rows.map(r => `<div class="list-item" onclick="location.hash='#/report/${r.id}'"><div class="kpi" style="padding:0"><div class="ico" style="width:36px;height:36px">${ic(TYPE_ICON[r.type])}</div></div>
     <div class="grow"><div class="row nowrap"><b class="ellipsis">${esc(r.site_name || 'No site')}</b><span class="badge ${r.status} right">${r.status}</span></div>
-    <div class="xs muted ellipsis">${esc(r.report_no)} · ${fmtDate(r.inspection_date)} · ${esc(r.created_by_name || '')}${r.defects_count ? ` · <span style="color:var(--bad);font-weight:700">${r.defects_count} deficienc${r.defects_count > 1 ? 'ies' : 'y'}</span>` : ''}</div></div></div>`).join('');
+    <div class="xs muted ellipsis">${esc(DF.repNo(r))} · ${fmtDate(r.inspection_date)} · ${esc(r.created_by_name || '')}${r.defects_count ? ` · <span style="color:var(--bad);font-weight:700">${r.defects_count} deficienc${r.defects_count > 1 ? 'ies' : 'y'}</span>` : ''}</div></div></div>`).join('');
 }
 DF.reportRows = reportRows;
 
 // ------------------------------------------------------------------ reports list
 route('/reports/:type', async ({ type, params }) => {
-  const isAll = type === 'all'; shell(isAll ? 'all' : type);
+  const isAll = type === 'all'; const isSvc = type === 'service'; shell(isAll ? 'all' : type);
   const f = { q: params.get('q') || '', status: params.get('status') || '', site_id: params.get('site_id') || '', from: params.get('from') || '', to: params.get('to') || '', category: params.get('category') || '' };
   const ppmTpls = S.templates.filter(t => t.scope === 'ppm');
-  $('#page').innerHTML = `<div class="page-h"><div><h1>${isAll ? 'All Reports' : TYPE_LABEL[type] + (type === 'ppm' ? 's' : ' Reports')}</h1><div class="sub">${type === 'ppm' ? 'Preventive Planned Maintenance inspections' : isAll ? 'Every report you have access to' : 'Create, edit, approve and share reports'}</div></div>
-    ${!isAll && can('reports.create') ? `<a class="btn primary right" href="#/new/${type}">${ic('plus')} New ${type === 'ppm' ? 'PPM Report' : TYPE_LABEL[type] + ' Report'}</a>` : ''}</div>
+  $('#page').innerHTML = `<div class="page-h"><div><h1>${isAll ? 'All Reports' : isSvc ? 'Service Reports' : TYPE_LABEL[type] + (type === 'ppm' ? 's' : ' Reports')}</h1><div class="sub">${isSvc ? 'The client-signed page of each visit' : type === 'ppm' ? 'Preventive Planned Maintenance inspections' : isAll ? 'Every report you have access to' : 'Create, edit, approve and share reports'}</div></div>
+    ${!isAll && !isSvc && can('reports.create') ? `<a class="btn primary right" href="#/new/${type}">${ic('plus')} New ${type === 'ppm' ? 'PPM Report' : TYPE_LABEL[type] + ' Report'}</a>` : ''}</div>
     <div class="card"><form class="card-h" id="rf" style="gap:8px">
       <div class="search grow" style="min-width:200px">${ic('search')}<input class="inp" name="q" placeholder="Search site, client or report no." value="${esc(f.q)}"></div>
       <select class="inp" name="status" style="width:auto"><option value="">All statuses</option>${['pending', 'draft', 'submitted', 'approved'].map(s => `<option ${f.status === s ? 'selected' : ''} value="${s}">${s[0].toUpperCase() + s.slice(1)}</option>`).join('')}</select>
@@ -479,15 +480,15 @@ route('/reports/:type', async ({ type, params }) => {
   let offset = 0; const qs = new URLSearchParams({ ...f, ...(isAll ? {} : { type }) });
   const load = async (append) => {
     const d = await api('GET', `/api/reports?${qs}&limit=40&offset=${offset}`);
-    const rows = d.rows.map(r => `<tr class="click" data-id="${r.id}"><td><b>${esc(r.report_no)}</b><div class="xs muted">${TYPE_LABEL[r.type]} · v${r.version}</div></td><td>${esc(r.site_name || '')}<div class="xs muted">${esc(r.client_name || '')}</div></td>
+    const rows = d.rows.map(r => `<tr class="click" data-id="${r.id}"><td><b>${esc(isSvc ? DF.Render.serviceNo(r) : DF.repNo(r))}</b><div class="xs muted">${isSvc ? (r.svc_signed ? 'Signed by ' + esc(r.svc_client || 'client') : 'Not signed yet') : TYPE_LABEL[r.type] + ' · v' + r.version}</div></td><td>${esc(r.site_name || '')}<div class="xs muted">${esc(r.client_name || '')}</div></td>
       <td>${fmtDate(r.inspection_date)}</td><td><span class="badge ${r.status}">${r.status}</span></td><td>${r.defects_count ? `<span class="badge bad">${r.defects_count}</span>` : '<span class="badge good">0</span>'}<span class="xs muted"> / ${r.items_count}</span></td>
-      <td class="hide-m">${esc(r.created_by_name || '')}<div class="xs muted">${fmtDate(r.updated_at, true)}</div></td><td style="white-space:nowrap"><a class="btn sm ghost" href="#/report/${r.id}/view" onclick="event.stopPropagation()" title="Preview">${ic('eye')}</a></td></tr>`).join('');
+      <td class="hide-m">${esc(r.created_by_name || '')}<div class="xs muted">${fmtDate(r.updated_at, true)}</div></td><td style="white-space:nowrap"><a class="btn sm ghost" href="#/report/${r.id}/${isSvc ? 'service' : 'view'}" onclick="event.stopPropagation()" title="Preview">${ic('eye')}</a></td></tr>`).join('');
     if (!append) $('#rlist').innerHTML = d.total ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Report</th><th>Site / Client</th><th>Date</th><th>Status</th><th>Defects</th><th class="hide-m">Created by</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty">${ic('doc')}<div>No reports match these filters.</div></div>`;
     else $('#rlist tbody').insertAdjacentHTML('beforeend', rows);
     offset += d.rows.length;
     $('#rmore').innerHTML = offset < d.total ? `<button class="btn">Load more (${d.total - offset} remaining)</button>` : (d.total ? `<span class="small muted">${d.total} report(s)</span>` : '');
     const b = $('#rmore button'); if (b) b.onclick = () => load(true);
-    $$('#rlist tr[data-id]').forEach(tr => tr.onclick = () => go('/report/' + tr.dataset.id));
+    $$('#rlist tr[data-id]').forEach(tr => tr.onclick = () => go('/report/' + tr.dataset.id + (isSvc ? '/service' : '')));
   };
   $('#rf').onsubmit = e => { e.preventDefault(); const p = new URLSearchParams([...new FormData(e.target)].filter(([, v]) => v)); go(`/reports/${type}?${p}`); };
   await load();
@@ -507,7 +508,7 @@ DF.equipmentLookup = async function (code) {
 route('/inbox', async () => {
   const rows = await api('GET', '/api/inbox');
   $('#page').innerHTML = `<div class="page-h"><div><h1>Inbox</h1><div class="sub">Reports forwarded to you</div></div></div><div class="card">${rows.length ? rows.map(r => `<div class="list-item" data-id="${r.id}" data-r="${r.report_id}" style="${r.read ? '' : 'background:#fffbf2'}">
-    <div class="kpi" style="padding:0"><div class="ico" style="width:36px;height:36px">${ic(TYPE_ICON[r.type])}</div></div><div class="grow"><div class="row nowrap"><b class="ellipsis">${esc(r.report_no)} · ${esc(r.site_name || '')}</b>${r.read ? '' : '<span class="badge pending right">New</span>'}</div>
+    <div class="kpi" style="padding:0"><div class="ico" style="width:36px;height:36px">${ic(TYPE_ICON[r.type])}</div></div><div class="grow"><div class="row nowrap"><b class="ellipsis">${esc(DF.repNo(r))} · ${esc(r.site_name || '')}</b>${r.read ? '' : '<span class="badge pending right">New</span>'}</div>
     <div class="small">${esc(r.message || '(no message)')}</div><div class="xs muted">From ${esc(r.from_name || '')} · ${fmtDate(r.created_at, true)}</div></div></div>`).join('') : `<div class="empty">${ic('inbox')}<div>Nothing here yet.</div></div>`}</div>`;
   $$('.list-item[data-id]').forEach(el => el.onclick = async () => { await api('POST', `/api/inbox/${el.dataset.id}/read`).catch(() => {}); S.unread = Math.max(0, (S.unread || 1) - 1); go('/report/' + el.dataset.r); });
 }, { nav: 'inbox' });
@@ -621,7 +622,7 @@ DF.findOpenReport = async function (site_id, type) {
   if (!open.length) return null;
   const r = open[0];
   return new Promise(res => {
-    const m = modal({ title: 'This site already has an open report', body: `<p style="margin-top:0">${esc(r.report_no)} · ${fmtDate(r.inspection_date)} · ${esc(r.created_by_name || '')}</p><p class="small muted">Join it so everyone works in the same report.</p>`,
+    const m = modal({ title: 'This site already has an open report', body: `<p style="margin-top:0">${esc(DF.repNo(r))} · ${fmtDate(r.inspection_date)} · ${esc(r.created_by_name || '')}</p><p class="small muted">Join it so everyone works in the same report.</p>`,
       foot: `<button class="btn" id="jNew">Create a new report</button><button class="btn primary lg" id="jJoin">${ic('users')} Join this report</button>`, onClose: () => res(false) });
     $('#jJoin', m.el).onclick = () => { m.el.remove(); res(r); };
     $('#jNew', m.el).onclick = () => { m.el.remove(); res('new'); };
@@ -660,7 +661,7 @@ DF.startFromChecklist = async function (siteId) {
   catch (e) { toast(e.message, 'err'); }
 };
 DF.saveAsChecklist = async function (rep) {
-  if (!(await confirmDlg(`Save the equipment and sections of ${esc(rep.report_no)} as the checklist of this site? Results are not copied. Next month's report will be made from it.`, { ok: 'Save as checklist', title: 'Site checklist' }))) return;
+  if (!(await confirmDlg(`Save the equipment and sections of ${esc(DF.repNo(rep))} as the checklist of this site? Results are not copied. Next month's report will be made from it.`, { ok: 'Save as checklist', title: 'Site checklist' }))) return;
   try { await api('POST', `/api/sites/${rep.site_id}/checklist`, { from_report_id: rep.id }); await DF.loadRef(true).catch(() => {}); toast('Site checklist saved'); } catch (e) { toast(e.message, 'err'); }
 };
 // after a monthly report: if equipment was added or removed, offer to update the checklist

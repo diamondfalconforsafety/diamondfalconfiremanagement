@@ -55,3 +55,18 @@ function mergeReport(cur, base, mine) {
 const api = { mergeReport, mergeObj, same, copy };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.DFMerge = api;
 })(typeof window !== 'undefined' ? window : globalThis);
+
+/* Checklist items: an item may have its own answers (options / goodOptions), a "next action" choice (actions),
+   number readings instead of Yes / No (readings), and follow another item (autoFrom). Shared by the editor,
+   the report and the deficiency count so they always agree. */
+(function (root) {
+  const I = {
+    opts: (d, it) => (it && it.options) || (d && d.options) || ['Yes', 'No', 'N/A'],
+    goodList: (d, it) => (it && it.goodOptions) || (d && d.goodOptions) || ['Yes', 'N/A'],
+    // a typed reading is never a deficiency; otherwise the answer must be one of the good ones
+    bad(d, it, a) { if (!a || !a.value) return false; if (it && it.readings) return false; return !I.goodList(d, it).includes(a.value); },
+    readingText: (it, a) => (it.readings || []).map(r => (a && a[r.key] !== undefined && a[r.key] !== '') ? `${a[r.key]} V` : '').filter(Boolean).join(' / '),
+    remarks: (it, a) => [a && a.action ? 'Next action: ' + a.action : '', (a && a.remarks) || ''].filter(Boolean).join(' – '),
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports.DFItem = I; else root.DFItem = I;
+})(typeof window !== 'undefined' ? window : globalThis);
