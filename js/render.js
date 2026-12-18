@@ -85,7 +85,7 @@ R.html = function (rep, company, photoSrc) {
   if (DF.isSimple && DF.isSimple(rep)) return simpleHtml(rep, company, photoSrc);
   const c = company; const land = false;
   const ck = v => v === 'OK' ? '<td class="c ok">OK</td>' : v === 'NO' ? '<td class="c no">NO</td>' : v === 'N/A' ? '<td class="c na">N/A</td>' : '<td class="c"></td>';
-  let h = `<div class="rpt ${land ? '' : 'portrait'}"><div class="rpt-head"><img class="lg" src="${esc(c.logo_url)}" alt="">${c.logo_file ? `<div style="margin-left:auto;text-align:right"><b style="font-size:15px;color:#0f2142">${esc(c.name)}</b><div dir="rtl">${esc(c.name_ar || '')}</div></div>` : '<img class="nm" src="img/name-block.png" alt="">'}</div>
+  let h = `<div class="rpt-swipe no-print">↔ Swipe sideways to see the whole page – or tap PDF</div><div class="rpt ${land ? '' : 'portrait'}"><div class="rpt-head"><img class="lg" src="${esc(c.logo_url)}" alt="">${c.logo_file ? `<div style="margin-left:auto;text-align:right"><b style="font-size:15px;color:#0f2142">${esc(c.name)}</b><div dir="rtl">${esc(c.name_ar || '')}</div></div>` : '<img class="nm" src="img/name-block.png" alt="">'}</div>
     <div class="rpt-title">${esc(reportTitle(rep).toUpperCase())}</div>
     <table class="info"><tbody>${infoRows(rep).map(r => `<tr><td class="k">${esc(r[0])}</td><td>${esc(r[1])}</td><td class="k">${esc(r[2])}</td><td>${r[3] === '__FREQ__' ? FREQS.map(f => `<span class="fq"><span class="fqb${f === freqOf(rep.header) ? ' on' : ''}">${f === freqOf(rep.header) ? '✓' : ''}</span>${f}</span>`).join('') : esc(r[3])}</td></tr>`).join('')}</tbody></table>`;
   if (rep.header.remarks) h += `<div class="comments"><b>Remarks:</b> ${esc(rep.header.remarks)}</div>`;

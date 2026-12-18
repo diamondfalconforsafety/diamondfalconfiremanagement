@@ -61,10 +61,12 @@ function markDirty() {
 const autoSaveDevice = DF.debounce(() => { if (Ed.dirty && Ed.rep && Ed.rep.id && $('#edbar') && !Ed.saving) save({ silent: true, auto: true }); }, window.DF_LOCAL && !window.DF_CLOUD ? 1500 : 2500);
 const plain = v => JSON.parse(JSON.stringify(v, (k, x) => (k[0] === '_' ? undefined : x))); // drop UI-only fields
 const snap = r => plain({ header: r.header, sections: r.sections });
-const autosaveLocal = DF.debounce(() => {
-  const r = Ed.rep; if (!r) return;
-  try { localStorage.setItem('dfs_draft:' + (r.id || r.localId), JSON.stringify({ at: Date.now(), rep: { ...r, attachments: undefined, history: undefined } })); } catch {}
-}, 600);
+// the phone's own copy of what is being typed: written at once when typing starts, then at most every quarter second
+let lastLocal = 0;
+const writeLocal = () => { const r = Ed.rep; if (!r) return; lastLocal = Date.now();
+  try { localStorage.setItem('dfs_draft:' + (r.id || r.localId), JSON.stringify({ at: Date.now(), rep: { ...r, attachments: undefined, history: undefined } })); } catch {} };
+const autosaveLocalLater = DF.debounce(writeLocal, 250);
+const autosaveLocal = () => { if (Date.now() - lastLocal > 1000) writeLocal(); autosaveLocalLater(); };
 // the phone hides or closes the app (home button, a call, swiped away, battery): save at once, do not wait for the timers
 function flushNow() {
   const r = Ed.rep; if (!Ed.dirty || !r) return;
@@ -177,7 +179,7 @@ DF.route('/report/:id', async ({ id, params }) => {
   else {
     rep = await api('GET', '/api/reports/' + id); rep._serverSnap = snap(rep);
     const local = JSON.parse(localStorage.getItem('dfs_draft:' + id) || 'null');
-    if (local && local.rep.version === rep.version && JSON.stringify(local.rep.sections) !== JSON.stringify(rep.sections) && rep.can.edit) {
+    if (local && local.rep.version === rep.version && JSON.stringify(snap(local.rep)) !== JSON.stringify(rep._serverSnap) && rep.can.edit) { // header too (names, signatures, the simple reports' Services rendered)
       if (await confirmDlg('This device has <b>unsaved changes</b> for this report from an earlier session. Restore them?', { ok: 'Restore my changes', title: 'Unsaved changes found' })) { rep.header = local.rep.header; rep.sections = local.rep.sections; setTimeout(markDirty, 50); }
       else localStorage.removeItem('dfs_draft:' + id);
     }

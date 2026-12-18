@@ -394,6 +394,7 @@ Object.assign(T, { 'Report saved and sent – no approval needed': 'تم حفظ 
 Object.assign(T, { 'generated': 'نهائي', 'correcting': 'قيد التصحيح', 'Generate report': 'إنشاء التقرير', 'Correct': 'تصحيح', 'Services rendered': 'الخدمات المقدمة', 'Visit details': 'تفاصيل الزيارة', 'Type of system': 'نوع النظام',
   'Spare parts used / required (optional)': 'قطع الغيار المستخدمة / المطلوبة (اختياري)', 'Photos (optional)': 'الصور (اختياري)', 'Signatures': 'التوقيعات', 'Add part': 'إضافة قطعة',
   'Report generated – sent to the administrator and the Report File (no approval needed)': 'تم إنشاء التقرير – أُرسل إلى المدير وملف التقارير (لا يحتاج اعتماد)', 'Write in English, Arabic or both.': 'اكتب بالإنجليزية أو العربية أو كليهما.' });
+Object.assign(T, { '↔ Swipe sideways to see the whole page – or tap PDF': '↔ اسحب جانباً لرؤية الصفحة كاملة – أو اضغط PDF' });
 const P = [
   [/^\. Check the inbox \(and spam\)\. The code works for (\d+) minutes\.$/, m => `. تحقق من البريد الوارد (والرسائل غير المرغوب فيها). الرمز صالح لمدة ${m[1]} دقائق.`],
   [/^☁ (\d+) waiting for internet$/, m => `☁ ${m[1]} بانتظار الإنترنت`],

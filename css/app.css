@@ -393,3 +393,19 @@ html[dir=rtl] .rpt { direction: ltr; font-family: "Segoe UI", Roboto, Arial, 'Ta
 .sv-rpt .sv-sys { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 12px; font-size: 10px; } .sv-rpt .sv-sys .ar, .sv-rpt .sv-act .ar { color: #555; margin-inline-start: 4px; }
 .sv-rpt .sv-act { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 10px; }
 @media (max-width: 600px) { .sv-rpt .sv-sys { grid-template-columns: 1fr; } .sv-rpt .sv-info td.k { font-size: 9px; white-space: normal; } }
+/* phones and tablets: report pages fit the screen exactly (no part outside the edges) */
+@media (max-width: 960px) { .page > .rpt-toolbar, .page > .rpt-bg { margin-left: -12px !important; margin-right: -12px !important; } .page > .rpt-toolbar:first-child { margin-top: -14px !important; } }
+@media (max-width: 360px) { .page > .rpt-toolbar, .page > .rpt-bg { margin-left: -8px !important; margin-right: -8px !important; } }
+@media (max-width: 960px) { .rpt-bg { padding: 12px 6px; } }
+select.inp { max-width: 100%; }
+.svc-cta .btn { white-space: normal; max-width: 100%; text-align: center; }
+/* report preview on a phone: the PPM report keeps its real page width (no words broken in the middle); swipe sideways to read.
+   The simple Emergency / Installation / Repair report fits the phone width. */
+@media (max-width: 720px) {
+  .rpt-bg { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .rpt:not(.sv-rpt) { min-width: 700px; }
+  .rpt:not(.sv-rpt) td, .rpt:not(.sv-rpt) th { overflow-wrap: normal; word-break: normal; }
+  .rpt-swipe { display: block !important; }
+}
+.rpt-swipe { display: none; text-align: center; color: #fff; font-size: 12px; padding: 0 0 8px; }
+
