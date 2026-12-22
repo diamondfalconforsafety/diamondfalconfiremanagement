@@ -47,12 +47,14 @@ const partsOf = rep => { const f = formOf(rep); const ln = (f && f.lines) || {};
   return [...used, ...(rep.defects || []).map(d => ({ item: `${d.item} – ${d.issue}`, qty: '1', remarks: d.remarks || 'Need replacement / repair' }))]; };
 const R = () => DF.Render;
 
+// the Diamond Falcon representative is the report's own technician – never the person who is only viewing it (admin, accountant)
+const ownDf = rep => { const me = S.me || {}; const by = rep.created_by_name; return by && by !== me.name ? { name: by, position: '' } : { name: me.name || '', position: me.job_title || '' }; };
 DF.Service = {
   defaults(rep) {
     const h = rep.header || {}; const systems = systemsOf(rep);
     return { customer: h.client_name || rep.client_name || '', site: rep.site_name || '', location: h.site_location || [rep.site_address, rep.site_city].filter(Boolean).join(', '),
       date: rep.inspection_date || h.inspection_date || '', time_in: '', time_out: '', systems, activities: rep.type === 'ppm' ? ['ppm', 'inspection'] : [rep.type].filter(Boolean),
-      rendered: DF.isSimple(rep) ? '' : renderedText(rep, systems), parts: DF.isSimple(rep) ? [] : partsOf(rep), df: { name: (S.me || {}).name || '', position: (S.me || {}).job_title || '' }, client: {} };
+      rendered: DF.isSimple(rep) ? '' : renderedText(rep, systems), parts: DF.isSimple(rep) ? [] : partsOf(rep), df: ownDf(rep), client: {} };
   },
   data(rep) { const d = DF.Service.defaults(rep); const sv = (rep.header || {}).service || {}; return { ...d, ...sv, df: { ...d.df, ...(sv.df || {}) }, client: { ...(sv.client || {}) } }; },
   renderedText, partsOf, systemsOf,

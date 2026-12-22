@@ -63,7 +63,7 @@ function defectsOf(rep) {
 
 // ------------------------------------------------------------------ HTML report
 // Emergency / Installation / Repair in the simple format: the page is the Service / Work Completion Report itself
-function simpleHtml(rep, company, photoSrc) {
+function simpleHtml(rep, company, photoSrc, repNo) {
   const c = company || {}; const sv = DF.Service.data(rep); const ARX = /[\u0600-\u06FF]/;
   const tick = on => `<span class="sv-tk ${on ? 'on' : ''}">${on ? '✓' : ''}</span>`;
   const txt = String(sv.rendered || '').split('\n').map(l => `<div ${ARX.test(l) ? 'dir="rtl" style="text-align:right"' : ''}>${esc(l) || '&nbsp;'}</div>`).join('');
@@ -72,7 +72,7 @@ function simpleHtml(rep, company, photoSrc) {
   const SYS = R.SERVICE_SYSTEMS;
   return `<div class="rpt portrait sv-rpt"><div class="rpt-head"><img class="lg" src="${esc(c.logo_url || 'img/logo.png')}" alt="">${c.logo_file ? '' : '<img class="nb" src="img/name-block.png" alt="" style="height:34px;margin-left:auto">'}</div>
     <div class="rpt-title sv-title"><span>SERVICE / WORK COMPLETION REPORT</span><span>تقرير زيارة</span></div>
-    <table class="info sv-info"><tbody>${[['CUSTOMER NAME', sv.customer, 'اسم العميل'], ['SITE NAME', sv.site, 'اسم الموقع'], ['LOCATION', sv.location, 'موقع الزيارة'], ['DATE', fmtDate(sv.date), 'التاريخ'], ['VISIT PERIOD', [sv.time_in, sv.time_out].filter(Boolean).join('  to  '), 'وقت الزيارة'], ['REPORT NO.', DF.repNo(rep), 'رقم التقرير']]
+    <table class="info sv-info"><tbody>${[['CUSTOMER NAME', sv.customer, 'اسم العميل'], ['SITE NAME', sv.site, 'اسم الموقع'], ['LOCATION', sv.location, 'موقع الزيارة'], ['DATE', fmtDate(sv.date), 'التاريخ'], ['VISIT PERIOD', [sv.time_in, sv.time_out].filter(Boolean).join('  to  '), 'وقت الزيارة'], ['REPORT NO.', repNo || DF.repNo(rep), 'رقم التقرير']]
       .map(([en, v, ar]) => `<tr><td class="k">${en}</td><td><b>${esc(String(v || '').toUpperCase())}</b></td><td class="k" style="text-align:right">${ar}</td></tr>`).join('')}</tbody></table>
     <div class="sv-box"><div class="sv-lbl">TYPE OF SYSTEM COVERED · نوع النظام</div><div class="sv-sys">${SYS.map(x => `<div>${tick(sv.systems.includes(x[0]))} <span>${x[1]}</span> <span class="ar">${x[2]}</span></div>`).join('')}</div></div>
     <div class="sv-box"><div class="sv-lbl">TYPE OF ACTIVITY · نوع النشاط</div><div class="sv-act">${R.SERVICE_ACTIVITIES.map(([k, en, ar]) => `<div>${tick(sv.activities.includes(k))} ${en} <span class="ar">${ar}</span></div>`).join('')}</div></div>
@@ -81,6 +81,8 @@ function simpleHtml(rep, company, photoSrc) {
     <table><tbody><tr>${sig(sv.df || {}, 'DIAMOND FALCON REPRESENTATIVE', 'مندوب الصقر الماسي')}${sig(sv.client || {}, 'CLIENT REPRESENTATIVE', 'مندوب العميل')}</tr></tbody></table>
     ${photos.length && photoSrc ? `<div class="sec-title new-page">PHOTO RECORD</div><div class="ph-grid">${photos.map(a => `<figure><img src="${photoSrc(a)}" loading="lazy" alt=""><figcaption>${esc(a.description || '')}</figcaption></figure>`).join('')}</div>` : ''}</div>`;
 }
+// the Service / Work Completion page on screen: a simple report is itself that page; a PPM shows its automatic Service Report (no photos, as in its PDF)
+R.serviceHtml = (rep, company, photoSrc) => DF.isSimple && DF.isSimple(rep) ? simpleHtml(rep, company, photoSrc) : simpleHtml(rep, company, null, `${R.serviceNo(rep)}   (${R.reportWord(rep)} ${DF.repNo(rep)})`);
 R.html = function (rep, company, photoSrc) {
   if (DF.isSimple && DF.isSimple(rep)) return simpleHtml(rep, company, photoSrc);
   const c = company; const land = false;
