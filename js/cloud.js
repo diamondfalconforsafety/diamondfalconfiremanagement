@@ -16,6 +16,12 @@ const col = c => (OPEN ? db.collection('users').doc(user.uid).collection(c) : db
 // 3.14 team data: sites, clients, site checklists and team-report photos shared by everyone with checklist access
 const TEAM = { sites: 'tsites', clients: 'tclients', reports: 'tchecklists', attachments: 'tatt', blobs: 'tblobs' };
 const strip = d => { if (!d || typeof d !== 'object') return d; const o = {}; for (const k of Object.keys(d)) if (k[0] !== '_') o[k] = d[k]; return o; }; // _t, _own, _whoNew, _merge: only on this phone
+// 3.14: changes of a shared report / team checklist that are still waiting on this phone (weak signal or no internet).
+// A newer copy from the server does not have them yet: they are put back on top of it, so they never disappear from the screen
+// (and are not lost by the next save, which is built from the screen).
+const pendMerge = new Map(); // report id → { base, mine }
+const withMine = (id, data) => { const pm = pendMerge.get(+id); if (!pm || !data || !data.sections) return data;
+  try { const mg = DFMerge.mergeReport({ header: data.header, sections: data.sections }, pm.base, pm.mine); return { ...data, header: mg.header, sections: mg.sections }; } catch (e) { return data; } };
 // where a record is kept: a team record in the company collection, someone else's team report in his workspace, else my own
 const pathOf = (c, id, data) => data && data._own ? `users/${data._own}/${c}/${id}` : data && data._t && TEAM[c] ? `${TEAM[c]}/${id}` : (OPEN ? `users/${user.uid}/${c}/${id}` : `${c}/${id}`);
 // the company's supervisor (main administrator); more supervisors can be added from the app (collection supervisors/)
@@ -118,7 +124,7 @@ const C = DF.Cloud = {
       let q = col(c); if (c === 'activity') q = q.orderBy('id', 'desc').limit(300);
       const t = setTimeout(() => { if (first) { first = false; res(); } }, 12000);
       q.onSnapshot(snap => {
-        snap.docChanges().forEach(ch => { const id = idOf(ch.doc.id); if (ch.type === 'removed') { const o = mem[c].get(id); if (!o || (!o._t && !o._own)) mem[c].delete(id); } else { mem[c].set(id, ch.doc.data()); if (c === 'reports' && !ch.doc.metadata.hasPendingWrites) reconcile(id, ch.doc.data()); } });
+        snap.docChanges().forEach(ch => { const id = idOf(ch.doc.id); if (ch.type === 'removed') { const o = mem[c].get(id); if (!o || (!o._t && !o._own)) mem[c].delete(id); } else { mem[c].set(id, c === 'reports' ? withMine(id, ch.doc.data()) : ch.doc.data()); if (c === 'reports' && !ch.doc.metadata.hasPendingWrites) reconcile(id, ch.doc.data()); } });
         if (first && snap.empty && snap.metadata.fromCache && navigator.onLine) { // wait for the server copy on a new phone
           // an empty list gets no second event from the server, so ask the server once instead of waiting 12 seconds
           if (!asked) { asked = true; q.get({ source: 'server' }).then(s => { if (first && s.empty) { first = false; clearTimeout(t); res(); } }).catch(() => {}); }
@@ -167,7 +173,7 @@ const C = DF.Cloud = {
         if (!d.exists && C.tAccess) C.revokeTeam();
         else if (d.exists && !C.tAccess) { C.tAccess = true; if (DF.toast) DF.toast(window.DF_LANG !== 'en' ? 'تم منحك صلاحية قوائم الفريق – جاري التحميل…' : 'You now have team checklist access – loading the company sites…', 'ok', 5000); setTimeout(() => { if (!(DF.Editor && DF.Editor.dirty)) location.reload(); }, 2500); }
       }, () => {}); C._selfOff = off; }
-    if (C.tAccess) for (const [c, tc] of [['sites', 'tsites'], ['clients', 'tclients'], ['reports', 'tchecklists']]) tw.push(live(db.collection(tc), snap => snap.docChanges().forEach(ch => { const id = idOf(ch.doc.id); if (ch.type === 'removed') { if ((mem[c].get(id) || {})._t) mem[c].delete(id); } else mem[c].set(id, { ...ch.doc.data(), _t: 1 }); }), c));
+    if (C.tAccess) for (const [c, tc] of [['sites', 'tsites'], ['clients', 'tclients'], ['reports', 'tchecklists']]) tw.push(live(db.collection(tc), snap => snap.docChanges().forEach(ch => { const id = idOf(ch.doc.id); if (ch.type === 'removed') { if ((mem[c].get(id) || {})._t) mem[c].delete(id); } else mem[c].set(id, { ...(c === 'reports' ? withMine(id, ch.doc.data()) : ch.doc.data()), _t: 1 }); }), c));
     if (!C.rulesOld) {
       tw.push(live(db.collection('tatt').where('team_uids', 'array-contains', user.uid), snap => snap.docChanges().forEach(ch => { const id = idOf(ch.doc.id); if (ch.type === 'removed') mem.attachments.delete(id); else mem.attachments.set(id, { ...ch.doc.data(), _t: 1 }); }), 'attachments'));
       tw.push(live(db.collection('inbox').where('to', '==', user.uid), snap => { snap.docChanges().forEach(ch => { if (ch.type === 'removed') mem.inbox.delete(ch.doc.id); else mem.inbox.set(ch.doc.id, ch.doc.data()); }); C.followJoined(); }, 'inbox'));
@@ -188,7 +194,7 @@ const C = DF.Cloud = {
       if (inv.kind !== 'invite' || !inv.accepted || C._joined.has(inv.rid)) continue;
       const rid = idOf(String(inv.rid)), lead = inv.from;
       const off = db.collection('users').doc(lead).collection('reports').doc(String(rid)).onSnapshot(d => {
-        if (!d.exists || d.data().deleted) { mem.reports.delete(rid); } else mem.reports.set(rid, { ...d.data(), _own: lead });
+        if (!d.exists || d.data().deleted) { mem.reports.delete(rid); } else mem.reports.set(rid, { ...withMine(rid, d.data()), _own: lead });
         if (DF.onCloudChange) DF.onCloudChange('reports');
       }, e => { console.warn('joined', rid, e); mem.reports.delete(rid); });
       C._joined.set(inv.rid, off);
@@ -196,6 +202,14 @@ const C = DF.Cloud = {
   },
   // ---- 3.14 team helpers (used by team.js)
   team: {
+    // 3.14: people added to a team report later also see the photos taken before they joined (and people taken out no longer do)
+    async retagPhotos(rid, uids) {
+      const s = await db.collection('tatt').where('team_uids', 'array-contains', user.uid).where('report_id', '==', +rid).get();
+      await Promise.all(s.docs.map(d => Promise.all([d.ref.update({ team_uids: uids }).catch(e => console.warn('tatt', d.id, e)),
+        db.collection('tblobs').doc(d.id).update({ team_uids: uids }).catch(e => console.warn('tblobs', d.id, e))]))); // one by one: a picture still uploading is not blocked
+      s.docs.forEach(d => { const a = mem.attachments.get(idOf(d.id)); if (a) a.team_uids = uids; });
+      return s.docs.length;
+    },
     db: () => db,
     me: () => ({ uid: user.uid, name: C.me().name, email: user.email }),
     async access() { const s = await db.collection('team').get(); return s.docs.map(d => d.data()); },
@@ -279,7 +293,7 @@ const C = DF.Cloud = {
     const list = (await Pend.mine()).sort((a, b) => a.at - b.at); if (!list.length) { Pend.changed(); return; }
     const one = e => (e.p ? db.doc(e.p) : col(e.c).doc(e.id)).set(strip(e.data)).then(() => Pend.done(e.c, e.id, e.at), x => { console.warn('resend', x); if (/permission|invalid/i.test(String(x && (x.code || x.message)))) Pend.done(e.c, e.id, e.at); });
     const group = []; // 3.14: small records (equipment register, activity) go up in groups of 400 – a day offline is sent in seconds
-    for (const e of list) { const id = idOf(e.id); if (e.data && e.data._merge) { const d = { ...e.data }; delete d._merge; mem[e.c].set(id, d); continue; } if (e.c !== 'blobs' && mem[e.c]) mem[e.c].set(id, e.data);
+    for (const e of list) { const id = idOf(e.id); if (e.data && e.data._merge) { const d = { ...e.data }; pendMerge.set(+id, { base: e.data._merge.base, mine: e.data._merge.mine }); delete d._merge; mem[e.c].set(id, d); continue; } if (e.c !== 'blobs' && mem[e.c]) mem[e.c].set(id, e.data);
       if (e.c === 'equipment' || e.c === 'activity') group.push(e); else one(e); }
     for (let i = 0; i < group.length; i += 400) { const part = group.slice(i, i + 400); const b = db.batch(); part.forEach(e => b.set(e.p ? db.doc(e.p) : col(e.c).doc(e.id), strip(e.data)));
       b.commit().then(() => part.forEach(e => Pend.done(e.c, e.id, e.at)), x => { console.warn('resend group', x); part.forEach(one); }); }
@@ -411,14 +425,22 @@ const C = DF.Cloud = {
       // and overwrite newer work, so it is not used here.
       if (OPEN && !shared) throw new Error('local merge');
       // weak signal on site: do not wait more than 8 seconds for the server – and a transaction that gave up never writes later
+      // 3.14: changes of earlier saves still waiting on this phone (weak signal) go with this save: it merges from the last copy
+      // the server really had (the waiting copy's base), so nothing that is still only on the phone is taken as "already there"
+      const q = shared && base ? (await Pend.mine()).find(e => e.c === 'reports' && e.id === String(id) && e.data && e.data._merge) : null;
+      const b0 = q ? q.data._merge.base : base;
       let late = false;
       const next = await Promise.race([db.runTransaction(async t => {
         if (late) throw new Error('late');
         const d = await t.get(ref); const cur = d.exists ? { ...d.data(), _t: cur0._t, _own: cur0._own } : cur0; if (late) throw new Error('late');
         if (shared && cur.status && cur.status !== 'draft' && cur0.status === 'draft') throw Object.assign(new Error('This report was already submitted by the lead'), { stop: true });
-        const merged = base ? DFMerge.mergeReport({ header: cur.header, sections: cur.sections }, base, mine) : mine;
-        const nx = clean(build(cur, merged)); t.set(ref, strip(nx)); return nx;
+        const merged = b0 ? DFMerge.mergeReport({ header: cur.header, sections: cur.sections }, b0, mine) : mine;
+        const nx = clean(build(cur, merged));
+        if (q) { const qm = q.data._merge; nx.who = { ...(nx.who || {}), ...(qm.who || {}), ...(nx._whoNew || {}) };
+          if (qm.log && qm.log.length) { const have = new Set((nx.changes || []).map(x => JSON.stringify(x))); nx.changes = [...(nx.changes || []), ...qm.log.filter(x => !have.has(JSON.stringify(x)))].slice(-400); } }
+        t.set(ref, strip(nx)); return nx;
       }), new Promise((_, rej) => setTimeout(() => { late = true; rej(new Error('slow network')); }, 8000))]);
+      if (q) { await Pend.done(q.c, q.id, q.at); if (!(await Pend.mine()).some(x => x.c === q.c && x.id === q.id && x.data && x.data._merge)) pendMerge.delete(+id); } // sent with this save (kept if it changed meanwhile)
       return next;
     } catch (e) { // offline or weak signal: saved on the phone (safety copy) and sent when the internet is back
       if (e && e.stop) throw new DF.ApiError(e.message, 409);
@@ -436,7 +458,7 @@ const C = DF.Cloud = {
     const b = prev ? prev.data._merge.base : base; const who = { ...((prev && prev.data._merge.who) || {}), ...(next._whoNew || {}) };
     const log = [...((prev && prev.data._merge.log) || []), ...(added || [])].slice(-400); // checklist history lines made meanwhile – sent too
     const nx = { ...next }; delete nx._whoNew;
-    await Pend.add('reports', id, { ...nx, _merge: { base: b, mine, who, log } }, pathOf('reports', id, next));
+    await Pend.add('reports', id, { ...nx, _merge: { base: b, mine, who, log } }, pathOf('reports', id, next)); pendMerge.set(+id, { base: b, mine });
     if (navigator.onLine) C.flushShared();
   },
   async flushShared() {
@@ -445,15 +467,16 @@ const C = DF.Cloud = {
       for (const e of await Pend.mine()) {
         if (!e.data || !e.data._merge || !e.p) continue; const { base, mine, who, log } = e.data._merge; const ref = db.doc(e.p);
         try {
-          let late = false;
+          let late = false; C._fsTry = C._fsTry || {}; const tk = e.c + '|' + e.id; const tries = C._fsTry[tk] || 0;
+          const wait = Math.min(15000 * Math.pow(2, tries), 180000); // very weak signal: every new try waits longer (15 s → 3 min)
           const nx = await Promise.race([db.runTransaction(async t => {
             const d = await t.get(ref); if (late) throw new Error('late'); if (!d.exists) return null; const cur = d.data();
             if (cur.status && cur.status !== 'draft') return { ...cur, _stop: 1 }; // submitted meanwhile: my late change cannot be added any more
             const mg = DFMerge.mergeReport({ header: cur.header, sections: cur.sections }, base, mine);
             const a = DF.Local && DF.Local.analyse ? DF.Local.analyse(mg.sections) : { defects: cur.defects, count: cur.items_count, cats: cur.categories };
-            const out = clean({ ...cur, header: mg.header, sections: mg.sections, defects: a.defects, defects_count: (a.defects || []).length, items_count: a.count, categories: a.cats, version: (cur.version || 0) + 1, updated_by_name: C.me().name, updated_at: nowSql(), who: { ...(cur.who || {}), ...(who || {}) }, ...(log && log.length ? { changes: [...(cur.changes || []), ...log].slice(-400) } : {}) });
-            t.set(ref, out); return out; }), new Promise((_, rej) => setTimeout(() => { late = true; rej(new Error('slow')); }, 15000))]);
-          await Pend.done(e.c, e.id, e.at);
+            const out = clean({ ...cur, header: mg.header, sections: mg.sections, defects: a.defects, defects_count: (a.defects || []).length, items_count: a.count, categories: a.cats, version: (cur.version || 0) + 1, updated_by_name: C.me().name, updated_at: nowSql(), who: { ...(cur.who || {}), ...(who || {}) }, ...(log && log.length ? { changes: (() => { const have = new Set((cur.changes || []).map(x => JSON.stringify(x))); return [...(cur.changes || []), ...log.filter(x => !have.has(JSON.stringify(x)))].slice(-400); })() } : {}) });
+            t.set(ref, out); return out; }), new Promise((_, rej) => setTimeout(() => { late = true; C._fsTry[tk] = tries + 1; rej(new Error('slow')); }, wait))]);
+          delete C._fsTry[tk]; await Pend.done(e.c, e.id, e.at); if (!(await Pend.mine()).some(x => x.c === e.c && x.id === e.id && x.data && x.data._merge)) pendMerge.delete(idOf(e.id));
           if (nx && nx._stop && DF.toast) DF.toast('A change could not be added: the lead had already submitted the report.', 'warn', 8000);
           if (nx && !nx._stop) { const old = mem.reports.get(idOf(e.id)) || {}; mem.reports.set(idOf(e.id), { ...nx, _t: old._t, _own: old._own }); if (DF.onCloudChange) DF.onCloudChange('reports'); }
         } catch (x) { console.warn('flushShared', x); if (/permission/i.test(String(x && (x.code || x.message)))) await Pend.done(e.c, e.id, e.at); }

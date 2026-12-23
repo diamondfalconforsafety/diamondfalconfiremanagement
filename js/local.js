@@ -177,6 +177,7 @@ DF.Local = {
     if (CLOUD && M(/^\/api\/reports\/(\d+)\/team$/)) { const id = +m[1]; const r = mem.reports.get(id); if (!r || r._own) err('Only the lead changes the team', 403);
       const members = (body.members || []).map(x => ({ uid: x.uid, name: x.name, part: x.part || null }));
       await DF.Cloud.patchReport(id, cur => ({ ...cur, team: { ...(cur.team || { lead: myUid(), lead_name: this.me().name, done: {} }), mode: body.mode || (cur.team || {}).mode || 'none', parts: body.parts || (cur.team || {}).parts || [], members }, team_uids: [myUid(), ...members.map(x => x.uid)], who: cur.who || {}, updated_at: nowSql() }));
+      DF.Cloud.team.retagPhotos(id, [myUid(), ...members.map(x => x.uid)]).catch(e => console.warn('photos', e)); // waits for internet by itself
       return this.getReport(id); }
     if (M(/^\/api\/reports\/(\d+)\/(submit|approve|return)$/)) return this.setStatus(+m[1], m[2], body || {});
     // a generated Emergency / Installation / Repair report opened again for correction by its maker
