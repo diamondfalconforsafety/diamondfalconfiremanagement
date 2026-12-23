@@ -25,10 +25,46 @@ function open() {
 function txp(store, mode, fn) { return new Promise((res, rej) => { const t = idb.transaction(store, mode); fn(t.objectStore(store)); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); }
 const sameRec = (a, b) => { if (!a || !b || a === b) return false; const x = { ...a, updated_at: 0 }, y = { ...b, updated_at: 0 }; return JSON.stringify(x) === JSON.stringify(y); };
 const put = (store, obj) => { if (CLOUD && store !== 'blobs' && store !== 'history' && store !== 'reports' && sameRec(mem[store].get(obj.id), obj)) return Promise.resolve(); // nothing changed: no online write
-  if (store !== 'blobs') mem[store].set(obj.id, obj); if (CLOUD) return DF.Cloud.put(store, obj); return txp(store, 'readwrite', s => s.put(obj)); };
-const del = (store, id) => { mem[store].delete(id); if (CLOUD) return DF.Cloud.del(store, id); return txp(store, 'readwrite', s => s.delete(id)); };
-const putBlob = (id, blob) => CLOUD ? DF.Cloud.putBlob(id, blob) : txp('blobs', 'readwrite', s => s.put({ id, blob }));
-const delBlob = id => CLOUD ? DF.Cloud.delBlob(id) : txp('blobs', 'readwrite', s => s.delete(id));
+  if (store !== 'blobs') mem[store].set(obj.id, obj); if (CLOUD && putBuf && store === 'equipment' && DF.Cloud.putMany) { putBuf.push(obj); return Promise.resolve(); }
+  if (CLOUD) return DF.Cloud.put(store, obj); return txp(store, 'readwrite', s => s.put(obj)); };
+let putBuf = null; // 3.14: equipment register changes of one save are sent together (a few uploads, not hundreds)
+const del = (store, id) => { const o = mem[store].get(id); mem[store].delete(id); if (CLOUD) return DF.Cloud.del(store, id, o); return txp(store, 'readwrite', s => s.delete(id)); };
+const putBlob = (id, blob, team) => CLOUD ? DF.Cloud.putBlob(id, blob, team) : txp('blobs', 'readwrite', s => s.put({ id, blob }));
+const delBlob = (id, team) => CLOUD ? DF.Cloud.delBlob(id, team) : txp('blobs', 'readwrite', s => s.delete(id));
+// 3.14: a new site / client / checklist of someone with team checklist access belongs to the company team (shared at once)
+const teamOn = () => !!(CLOUD && DF.Cloud && DF.Cloud.tAccess);
+const myUid = () => (CLOUD && DF.Cloud && DF.Cloud.team) ? DF.Cloud.team.me().uid : 'me';
+// ---------------------------------------------------------------- 3.14 equipment numbers: every item has its own number in the site
+const NUM_PFX = { fire_extinguisher: 'EXT', clean_agent_ext: 'CA', clean_agent: 'FS', hose_reel: 'FHC', emergency_light: r => /exit/i.test(r.kind || '') ? 'ES' : 'EL', detectors: r => /call|mcp|manual/i.test(r.kind || '') ? 'MCP' : 'DET', alarm_panels: 'FACP', fire_pumps: 'FP' };
+const NUM_W = { alarm_panels: 2, fire_pumps: 2 };
+const numCol = sec => ((sec.def || {}).columns || []).find(c => c.type === 'code' || c.key === 'ref' || /^(id|no\.?|number)$/i.test(String(c.short || c.label || '').trim()));
+const pfxOf = (sec, row) => { const p = NUM_PFX[sec.template]; return (typeof p === 'function' ? p(row) : p) || String((sec.def || {}).codePrefix || 'EQ').toUpperCase(); };
+const numKey = v => String(v || '').toUpperCase().replace(/\s+/g, '').replace(/[-_]?0*(\d+)$/, '-$1');
+const Num = DF.Num = {
+  col: numCol, key: numKey, prefix: pfxOf,
+  // the number column of a section; a section without one (e.g. extinguishers) gets an "ID" column first
+  ensureCol(sec) { if (sec.mode !== 'table' || !sec.def) return null; let c = numCol(sec); if (!c) { c = { key: 'code', label: 'ID', short: 'ID', type: 'code' }; sec.def.columns = [c, ...(sec.def.columns || [])]; } return c; },
+  // fill every empty number (existing numbers are kept; FHC-1 is written FHC-001); returns how many were filled / tidied
+  fill(sections, header, opts = {}) {
+    const max = {}; const used = new Set(); let filled = 0, tidied = 0, dup = 0; const h = header || {}; const keep = h.num_max || {};
+    const tables = (sections || []).filter(x => x.mode === 'table' && x.def && x.template !== 'fire_pumps');
+    tables.forEach(sec => { const c = numCol(sec); if (!c) return; (sec.rows || []).forEach(r => { const v = String(r[c.key] || '').trim(); const m = v.match(/^([A-Za-z]+)[-_ ]?0*(\d+)$/); if (m) { const P = m[1].toUpperCase(); max[P] = Math.max(max[P] || 0, +m[2]); } }); });
+    Object.entries(keep).forEach(([P, n]) => { max[P] = Math.max(max[P] || 0, +n || 0); });
+    for (const sec of tables) {
+      if (!(sec.rows || []).length) continue;
+      const c = numCol(sec) || (opts.addCol !== false ? Num.ensureCol(sec) : null); if (!c) continue;
+      for (const r of sec.rows) { const v = String(r[c.key] || '').trim(); const P = pfxOf(sec, r); const w = NUM_W[sec.template] || 3;
+        if (!v) { max[P] = (max[P] || 0) + 1; r[c.key] = `${P}-${String(max[P]).padStart(w, '0')}`; filled++; }
+        else { const m = v.match(/^([A-Za-z]+)[-_ ]?(\d+)$/); if (m && m[1].toUpperCase() === P && (m[2].length < w || v !== `${P}-${m[2]}`)) { const t = `${P}-${String(+m[2]).padStart(Math.max(w, String(+m[2]).length), '0')}`; if (t !== v) { r[c.key] = t; tidied++; } } }
+        const k = numKey(r[c.key]); if (used.has(k)) dup++; used.add(k); } }
+    h.num_max = { ...keep, ...max }; return { filled, tidied, dup };
+  },
+  // two items with the same number: the later ones get the next free number
+  fixDuplicates(sections, header) { const seen = new Set(); let n = 0; const tables = (sections || []).filter(x => x.mode === 'table' && x.def && x.template !== 'fire_pumps');
+    tables.forEach(sec => { const c = numCol(sec); if (!c) return; (sec.rows || []).forEach(r => { const k = numKey(r[c.key]); if (!r[c.key]) return; if (seen.has(k)) { r[c.key] = ''; n++; } else seen.add(k); }); });
+    if (n) Num.fill(sections, header); return n; },
+  missing(sections) { let n = 0; (sections || []).filter(x => x.mode === 'table' && x.def && x.template !== 'fire_pumps').forEach(sec => { const c = numCol(sec); (sec.rows || []).forEach(r => { if (!c || !String(r[c.key] || '').trim()) n++; }); }); return n; },
+};
 const all = store => [...mem[store].values()];
 function nextId(store) { if (CLOUD) return DF.Cloud.uid(); const k = 'seq_' + store; const n = (kv(k) || 0) + 1; setKv(k, n); return n; }
 const kv = k => { const r = mem.kv.get(k); return r ? r.value : null; };
@@ -76,22 +112,28 @@ DF.Local = {
     if (p === '/api/settings/logo') { if (method === 'DELETE') { await setKv('company', { ...kv('company'), logo_data: null }); return this.company(); } const f = body.get('logo'); if (!f || !/^image\//.test(f.type)) err('Choose a PNG or JPG image'); const data = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); }); await setKv('company', { ...kv('company'), logo_data: data }); return this.company(); }
     // ---------------- clients & sites
     if (p === '/api/clients') {
-      if (method === 'GET') return all('clients').map(c => ({ ...c, site_count: all('sites').filter(s => s.client_id === c.id).length })).sort((a, b) => a.name.localeCompare(b.name));
-      if (!clean(body.name)) err('Client name is required'); const id = nextId('clients'); await put('clients', { id, name: clean(body.name), contact_person: clean(body.contact_person), phone: clean(body.phone), email: clean(body.email), address: clean(body.address), created_at: nowSql() }); this.log('create_client', 'client', id, body.name); return { id };
+      if (method === 'GET') return all('clients').map(c => ({ ...c, team: !!c._t, site_count: all('sites').filter(s => s.client_id === c.id).length })).sort((a, b) => a.name.localeCompare(b.name));
+      if (!clean(body.name)) err('Client name is required');
+      const dupC = all('clients').find(c => c.name.trim().toLowerCase() === clean(body.name).toLowerCase()); if (dupC) return { id: dupC.id };
+      const id = nextId('clients'); await put('clients', { id, name: clean(body.name), name_ar: clean(body.name_ar), name_ar_auto: body.name_ar_auto ? 1 : 0, contact_person: clean(body.contact_person), phone: clean(body.phone), email: clean(body.email), address: clean(body.address), created_at: nowSql(), created_by_name: this.me().name, ...(teamOn() ? { _t: 1 } : {}) }); this.log('create_client', 'client', id, body.name); return { id };
     }
-    if (M(/^\/api\/clients\/(\d+)$/)) { const id = +m[1]; if (method === 'DELETE') { await del('clients', id); for (const s of all('sites').filter(s => s.client_id === id)) await put('sites', { ...s, client_id: null }); return { ok: true }; } if (!clean(body.name)) err('Client name is required'); await put('clients', { ...mem.clients.get(id), ...body, id, name: clean(body.name) }); return { ok: true }; }
+    if (M(/^\/api\/clients\/(\d+)$/)) { const id = +m[1]; if (method === 'DELETE') { await del('clients', id); for (const s of all('sites').filter(s => s.client_id === id)) await put('sites', { ...s, client_id: null }); return { ok: true }; } if (!clean(body.name)) err('Client name is required'); const old = mem.clients.get(id) || {}; const b2 = { ...body }; delete b2._t; await put('clients', { ...old, ...b2, id, name: clean(body.name), name_ar: body.name_ar !== undefined ? clean(body.name_ar) : old.name_ar || null, name_ar_auto: body.name_ar_auto !== undefined ? (body.name_ar_auto ? 1 : 0) : old.name_ar_auto || 0 }); return { ok: true }; }
     if (p === '/api/sites') {
-      if (method === 'GET') return all('sites').map(s => ({ ...s, client_name: (mem.clients.get(s.client_id) || {}).name || null, equipment_count: all('equipment').filter(e => e.site_id === s.id && e.active).length, checklist_id: (this.checklistOf(s.id) || {}).id || null, last_report: all('reports').filter(r => r.site_id === s.id && !r.deleted && r.type !== 'checklist').map(r => r.inspection_date).sort().pop() || null,
+      if (method === 'GET') return all('sites').map(s => ({ ...s, team: !!s._t, client_name: (mem.clients.get(s.client_id) || {}).name || null, client_name_ar: (mem.clients.get(s.client_id) || {}).name_ar || null, equipment_count: all('equipment').filter(e => e.site_id === s.id && e.active).length, checklist_id: (this.checklistOf(s.id) || {}).id || null, last_report: all('reports').filter(r => r.site_id === s.id && !r.deleted && r.type !== 'checklist').map(r => r.inspection_date).sort().pop() || null,
         ...(() => { const l = all('reports').filter(r => r.site_id === s.id && !r.deleted && r.type === 'ppm').sort((a, b) => (b.inspection_date || '').localeCompare(a.inspection_date || '') || b.id - a.id)[0]; return l ? { last_ppm_id: l.id, last_ppm: `${l.report_no}|${l.inspection_date || ''}|${l.status}` } : {}; })() })).sort((a, b) => a.name.localeCompare(b.name));
-      if (!clean(body.name)) err('Site name is required'); const id = nextId('sites'); await put('sites', { id, client_id: body.client_id ? +body.client_id : null, name: clean(body.name), address: clean(body.address), city: clean(body.city), notes: clean(body.notes, 2000), created_at: nowSql() }); this.log('create_site', 'site', id, body.name); return { id };
+      if (!clean(body.name)) err('Site name is required');
+      const dupS = all('sites').find(x => x.name.trim().toLowerCase() === clean(body.name).toLowerCase()); if (dupS) return { id: dupS.id };
+      const id = nextId('sites'); await put('sites', { id, client_id: body.client_id ? +body.client_id : null, name: clean(body.name), name_ar: clean(body.name_ar), name_ar_auto: body.name_ar_auto ? 1 : 0, address: clean(body.address), city: clean(body.city), notes: clean(body.notes, 2000), created_at: nowSql(), created_by_name: this.me().name, ...(teamOn() ? { _t: 1 } : {}) }); this.log('create_site', 'site', id, body.name);
+      if (teamOn() && DF.Team && DF.Team.announce) DF.Team.announce('site', { site_id: id, site_name: clean(body.name) });
+      return { id };
     }
-    if (M(/^\/api\/sites\/(\d+)$/)) { const id = +m[1]; if (method === 'DELETE') { if (all('reports').some(r => r.site_id === id && !r.deleted && r.type !== 'checklist')) err('This site has reports and cannot be deleted'); await del('sites', id); return { ok: true }; } if (!clean(body.name)) err('Site name is required'); await put('sites', { ...mem.sites.get(id), id, client_id: body.client_id ? +body.client_id : null, name: clean(body.name), address: clean(body.address), city: clean(body.city), notes: clean(body.notes, 2000) }); return { ok: true }; }
+    if (M(/^\/api\/sites\/(\d+)$/)) { const id = +m[1]; if (method === 'DELETE') { if (all('reports').some(r => r.site_id === id && !r.deleted && r.type !== 'checklist')) err('This site has reports and cannot be deleted'); await del('sites', id); return { ok: true }; } if (!clean(body.name)) err('Site name is required'); const old = mem.sites.get(id) || {}; await put('sites', { ...old, id, client_id: body.client_id ? +body.client_id : null, name: clean(body.name), name_ar: body.name_ar !== undefined ? clean(body.name_ar) : old.name_ar || null, name_ar_auto: body.name_ar_auto !== undefined ? (body.name_ar_auto ? 1 : 0) : old.name_ar_auto || 0, address: clean(body.address), city: clean(body.city), notes: clean(body.notes, 2000) }); return { ok: true }; }
     // ---------------- equipment
     const eqOut = e => ({ ...e, site_name: (mem.sites.get(e.site_id) || {}).name || null });
     if (p === '/api/equipment' && method === 'GET') { const s = (q.q || '').toLowerCase(); return all('equipment').filter(e => e.active && (!q.site_id || e.site_id === +q.site_id) && (!q.category || e.category === q.category) && (!s || [e.code, e.location, e.type].join(' ').toLowerCase().includes(s))).map(eqOut).sort((a, b) => a.code.localeCompare(b.code)); }
-    if (M(/^\/api\/equipment\/lookup\/(.+)$/)) { const code = decodeURIComponent(m[1]).trim().toUpperCase(); const e = all('equipment').find(x => x.code.toUpperCase() === code); return { found: !!e, equipment: e ? eqOut(e) : null }; }
+    if (M(/^\/api\/equipment\/lookup\/(.+)$/)) { const k = numKey(decodeURIComponent(m[1]).trim()); const list = all('equipment').filter(x => x.active !== 0 && numKey(x.code) === k); const e = list.find(x => q.site_id && x.site_id === +q.site_id) || list[0]; return { found: !!e, equipment: e ? eqOut(e) : null }; }
     if (p === '/api/equipment/next-code') { const pre = String(q.prefix || 'EQ').replace(/[^A-Z0-9-]/gi, '').toUpperCase() || 'EQ'; let max = 0; all('equipment').forEach(e => { if (e.code.startsWith(pre + '-')) max = Math.max(max, parseInt(e.code.slice(pre.length + 1), 10) || 0); }); return { code: `${pre}-${String(max + 1).padStart(5, '0')}` }; }
-    if (p === '/api/equipment' && method === 'POST') { if (all('equipment').some(e => e.code.toUpperCase() === String(body.code || '').trim().toUpperCase()) && !body.allowUpdate) err('This equipment ID is already registered'); return { id: await this.upsertEq(body) }; }
+    if (p === '/api/equipment' && method === 'POST') { if (all('equipment').some(e => numKey(e.code) === numKey(body.code) && (!body.site_id || !e.site_id || e.site_id === +body.site_id)) && !body.allowUpdate) err('This equipment ID is already registered'); return { id: await this.upsertEq(body) }; }
     if (M(/^\/api\/equipment\/(\d+)$/)) { const e = mem.equipment.get(+m[1]); if (!e) err('Not found', 404); if (method === 'DELETE') { await put('equipment', { ...e, active: 0 }); return { ok: true }; } if (e.location !== body.location) this.log('move_equipment', 'equipment', e.id, `${e.code}: ${e.location || '-'} → ${body.location}`); await put('equipment', { ...e, code: clean(body.code, 80) || e.code, site_id: body.site_id || null, category: body.category || e.category, location: clean(body.location), type: clean(body.type), capacity: clean(body.capacity), attrs: body.attrs || {}, updated_at: nowSql() }); return { ok: true }; }
     // ---------------- templates
     if (p === '/api/templates' && method === 'GET') return all('templates').filter(t => q.all || t.active).sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name)).map(clone);
@@ -114,22 +156,34 @@ DF.Local = {
       if (ex) { const n = { ...ex, header: { ...ex.header, ...header, inspection_date: null, signatures: {} }, sections, items_count: a.count, categories: a.cats, version: ex.version + 1, updated_by_name: this.me().name, updated_at: nowSql() };
         await put('reports', n); await this.snapshot(n, 'edited', src ? 'Checklist updated from ' + src.report_no : 'Checklist reset'); this.log('update_checklist', 'site', site.id, site.name); return this.getReport(ex.id); }
       const id = nextId('reports'); const name = this.me().name;
-      const r = { id, report_no: 'CHECKLIST-' + site.id, type: 'checklist', status: 'draft', site_id: site.id, client_id: site.client_id, title: 'Site checklist', inspection_date: null, header, sections, defects: [], defects_count: 0, items_count: a.count, categories: a.cats, version: 1, created_by_name: name, updated_by_name: name, created_at: nowSql(), updated_at: nowSql(), deleted: 0 };
+      Num.fill(sections, header);
+      const r = { id, report_no: 'CHECKLIST-' + site.id, type: 'checklist', status: 'draft', site_id: site.id, client_id: site.client_id, title: 'Site checklist', inspection_date: null, header, sections, defects: [], defects_count: 0, items_count: a.count, categories: a.cats, version: 1, created_by_name: name, updated_by_name: name, created_at: nowSql(), updated_at: nowSql(), deleted: 0, changes: [], ...(site._t || teamOn() ? { _t: 1 } : {}) };
+      if (r._t && DF.Team && DF.Team.announce) DF.Team.announce('checklist', { site_id: site.id, site_name: site.name, rid: id });
       await put('reports', r); await this.snapshot(r, 'created', src ? 'Made from ' + src.report_no : null); this.log('create_checklist', 'site', site.id, site.name); return this.getReport(id); }
     if (M(/^\/api\/sites\/(\d+)\/checklist\/start$/)) { const src = this.checklistOf(+m[1]); if (!src) err('This site has no checklist yet', 404);
       const h = body.header || {};
-      return this.createReport({ type: body.type || 'ppm', site_id: src.site_id, title: body.title || null, header: { ...clone(src.header), ...h, inspection_date: h.inspection_date || body.inspection_date || DF.today(), signatures: {} }, sections: this.repeatSections(src.sections, false) }); }
+      const ch = clone(src.header); delete ch.made_by;
+      return this.createReport({ type: body.type || 'ppm', site_id: src.site_id, title: body.title || null, team: body.team || null, header: { ...ch, ...h, inspection_date: h.inspection_date || body.inspection_date || DF.today(), signatures: {}, from_checklist: src.id }, sections: this.repeatSections(src.sections, false) }); }
     if (M(/^\/api\/reports\/(\d+)\/repeat$/)) { const src = mem.reports.get(+m[1]); const keep = body.keep_results !== false;
       const sections = this.repeatSections(src.sections, keep);
       return this.createReport({ type: src.type, site_id: src.site_id, title: src.title, header: { ...clone(src.header), inspection_date: body.inspection_date || DF.today(), signatures: {} }, sections }); }
     if (M(/^\/api\/reports\/(\d+)\/history\/(\d+)$/)) { const r = await this.getReport(+m[1]); const h = CLOUD ? await DF.Cloud.historyDoc(+m[2]) : mem.history.get(+m[2]); return { ...r, header: clone(h.snapshot.header), sections: clone(h.snapshot.sections), status: h.snapshot.status, version: h.version, historical: true }; }
     if (M(/^\/api\/reports\/(\d+)\/attachments$/)) return this.addPhotos(+m[1], body);
+    // ---- 3.14 team report: a member finishes his part / the lead reopens it; the lead changes members and parts
+    if (CLOUD && M(/^\/api\/reports\/(\d+)\/finish$/)) { const id = +m[1]; const r = mem.reports.get(id); if (!r || !r.team) err('Not a team report', 400); const uid = body.uid || myUid(); const on = body.on !== false;
+      if (r._own && (uid !== myUid() || !on)) err('Only the lead can reopen a finished part', 403);
+      await DF.Cloud.patchReport(id, cur => { if (cur.status !== 'draft') throw new DF.ApiError('The report was already submitted', 409); const t = { ...(cur.team || {}), done: { ...((cur.team || {}).done || {}) } }; if (on) t.done[uid] = nowSql(); else delete t.done[uid]; return { ...cur, team: t, updated_at: nowSql() }; });
+      return this.getReport(id); }
+    if (CLOUD && M(/^\/api\/reports\/(\d+)\/team$/)) { const id = +m[1]; const r = mem.reports.get(id); if (!r || r._own) err('Only the lead changes the team', 403);
+      const members = (body.members || []).map(x => ({ uid: x.uid, name: x.name, part: x.part || null }));
+      await DF.Cloud.patchReport(id, cur => ({ ...cur, team: { ...(cur.team || { lead: myUid(), lead_name: this.me().name, done: {} }), mode: body.mode || (cur.team || {}).mode || 'none', parts: body.parts || (cur.team || {}).parts || [], members }, team_uids: [myUid(), ...members.map(x => x.uid)], who: cur.who || {}, updated_at: nowSql() }));
+      return this.getReport(id); }
     if (M(/^\/api\/reports\/(\d+)\/(submit|approve|return)$/)) return this.setStatus(+m[1], m[2], body || {});
     // a generated Emergency / Installation / Repair report opened again for correction by its maker
     if (M(/^\/api\/reports\/(\d+)\/correct$/)) { const r = mem.reports.get(+m[1]); if (!r || r.deleted) err('Report not found', 404); if (r.type === 'ppm' || r.status !== 'submitted') err('Only a generated report can be corrected');
       const n = { ...r, correcting: true, updated_at: nowSql() }; await put('reports', n); await this.snapshot(n, 'correcting', clean((body || {}).note)); return this.getReport(n.id); }
-    if (M(/^\/api\/reports\/(\d+)$/)) { const id = +m[1]; if (method === 'GET') return this.getReport(id); if (method === 'PUT') return this.updateReport(id, body); if (method === 'DELETE') { if (CLOUD && !this.me().perms.includes('reports.delete')) err('Only the administrator can delete reports', 403); const r = mem.reports.get(id); if (r.status === 'approved' && !this.me().perms.includes('reports.approve')) err('An approved report is locked and cannot be deleted'); if (CLOUD && window.DF_OPEN && r.status === 'submitted' && !(DF.Cloud && DF.Cloud.sup)) err('A submitted report can only be deleted by the administrator'); await put('reports', { ...r, deleted: 1 }); if (CLOUD && window.DF_OPEN && r.status === 'submitted') DF.Cloud.unqueue(id); this.log('delete_report', 'report', id, r.report_no); return { ok: true }; } }
-    if (M(/^\/api\/attachments\/(\d+)$/)) { const a = mem.attachments.get(+m[1]); if (!a) err('Not found', 404); if (method === 'PUT') { await put('attachments', { ...a, description: clean(body.description) }); return { ok: true }; } if (method === 'DELETE') { await del('attachments', a.id); await delBlob(a.id); return { ok: true }; } }
+    if (M(/^\/api\/reports\/(\d+)$/)) { const id = +m[1]; if (method === 'GET') return this.getReport(id, { light: q.light === '1' }); if (method === 'PUT') return this.updateReport(id, body); if (method === 'DELETE') { if (CLOUD && !this.me().perms.includes('reports.delete')) err('Only the administrator can delete reports', 403); const r = mem.reports.get(id); if (r.status === 'approved' && !this.me().perms.includes('reports.approve')) err('An approved report is locked and cannot be deleted'); if (CLOUD && window.DF_OPEN && r.status === 'submitted' && !(DF.Cloud && DF.Cloud.sup)) err('A submitted report can only be deleted by the administrator'); await put('reports', { ...r, deleted: 1 }); if (CLOUD && window.DF_OPEN && r.status === 'submitted') DF.Cloud.unqueue(id); this.log('delete_report', 'report', id, r.report_no); return { ok: true }; } }
+    if (M(/^\/api\/attachments\/(\d+)$/)) { const a = mem.attachments.get(+m[1]); if (!a) err('Not found', 404); if (method === 'PUT') { await put('attachments', { ...a, description: clean(body.description) }); return { ok: true }; } if (method === 'DELETE') { await del('attachments', a.id); await delBlob(a.id, !!a._t); return { ok: true }; } }
     if (p === '/api/dashboard') return this.dashboard(q);
     if (p === '/api/activity') { const s = (q.q || '').toLowerCase(); return all('activity').filter(a => (!s || (a.action + ' ' + (a.details || '')).toLowerCase().includes(s)) && (!q.from || a.created_at.slice(0, 10) >= q.from) && (!q.to || a.created_at.slice(0, 10) <= q.to)).sort((a, b) => b.id - a.id).slice(0, 500); }
     err('This feature is not available in the phone app', 404);
@@ -137,11 +191,14 @@ DF.Local = {
 
   async upsertEq(e) {
     const code = clean(e.code, 80); if (!code) err('Equipment ID is required');
-    const ex = all('equipment').find(x => x.code.toUpperCase() === code.toUpperCase());
-    if (ex) { if (e.location && e.location !== ex.location) this.log('move_equipment', 'equipment', ex.id, `${code}: ${ex.location || '-'} → ${e.location}`);
-      await put('equipment', { ...ex, site_id: e.site_id || ex.site_id, category: e.category || ex.category, location: clean(e.location) || ex.location, type: clean(e.type) || ex.type, capacity: clean(e.capacity) || ex.capacity, attrs: { ...ex.attrs, ...(e.attrs || {}) }, active: 1, updated_at: nowSql() }); return ex.id; }
-    const id = nextId('equipment'); await put('equipment', { id, site_id: e.site_id || null, code, category: e.category || 'other', location: clean(e.location), type: clean(e.type), capacity: clean(e.capacity), attrs: e.attrs || {}, active: 1, last_status: null, last_inspected: null, created_at: nowSql(), updated_at: nowSql() });
-    this.log('register_equipment', 'equipment', id, `${code} (${e.category})`); return id;
+    const ex = all('equipment').find(x => numKey(x.code) === numKey(code) && (!e.site_id || !x.site_id || x.site_id === e.site_id));
+    if (ex) { const nx = { ...ex, site_id: e.site_id || ex.site_id, category: e.category || ex.category, location: clean(e.location) || ex.location, type: clean(e.type) || ex.type, capacity: clean(e.capacity) || ex.capacity, attrs: { ...ex.attrs, ...(e.attrs || {}) }, active: 1, ...(e.extra || {}) };
+      const same = ['site_id', 'category', 'location', 'type', 'capacity', 'active', ...Object.keys(e.extra || {})].every(k => (nx[k] ?? null) === (ex[k] ?? null)) && JSON.stringify(nx.attrs || {}) === JSON.stringify(ex.attrs || {});
+      if (same) return ex.id; // 3.14: nothing changed → nothing sent (big sites: hundreds of items on every save)
+      if (e.location && e.location !== ex.location) this.log('move_equipment', 'equipment', ex.id, `${code}: ${ex.location || '-'} → ${e.location}`);
+      await put('equipment', { ...nx, updated_at: nowSql() }); return ex.id; }
+    const id = nextId('equipment'); await put('equipment', { id, site_id: e.site_id || null, code, category: e.category || 'other', location: clean(e.location), type: clean(e.type), capacity: clean(e.capacity), attrs: e.attrs || {}, active: 1, last_status: null, last_inspected: null, ...(e.extra || {}), created_at: nowSql(), updated_at: nowSql() });
+    if (!this._bulkEq) this.log('register_equipment', 'equipment', id, `${code} (${e.category})`); return id;
   },
   analyse(sections) {
     const defects = []; let count = 0; const cats = new Set();
@@ -152,10 +209,15 @@ DF.Local = {
     return { defects, count, cats: [...cats].join(',') };
   },
   async syncRegistry(r) {
+    const n0 = mem.equipment.size; this._bulkEq = true; putBuf = [];
+    try { await this._syncRegistry(r); } finally { this._bulkEq = false; const b = putBuf; putBuf = null; if (b.length) DF.Cloud.putMany('equipment', b); }
+    const added = mem.equipment.size - n0; if (added > 0) this.log('register_equipment', 'equipment', null, `${added} item(s) added to the register (${r.report_no || 'checklist'})`); // one line, not one per item
+  },
+  async _syncRegistry(r) {
     for (const s of r.sections) { const cat = s.def && s.def.equipmentCategory; if (s.mode !== 'table' || !cat) continue; const rc = (s.def.columns || []).find(c => c.result);
       for (const row of s.rows || []) { if (!row.code) continue; const attrs = {}; (s.def.columns || []).filter(c => c.registry && !['location', 'type', 'capacity'].includes(c.key) && row[c.key]).forEach(c => { attrs[c.key] = row[c.key]; });
-        const id = await this.upsertEq({ code: row.code, site_id: r.site_id, category: cat, location: row.location, type: row.type || row.kind, capacity: row.capacity, attrs });
-        await put('equipment', { ...mem.equipment.get(id), last_status: rc ? row[rc.key] || null : null, last_inspected: r.inspection_date }); } }
+        const extra = r.type === 'checklist' ? {} : { last_status: rc ? row[rc.key] || null : null, last_inspected: r.inspection_date || null };
+        await this.upsertEq({ code: row.code, site_id: r.site_id, category: cat, location: row.location, type: row.type || row.kind, capacity: row.capacity, attrs, extra }); } }
   },
   async nextNoAsync(type) { if (!CLOUD) return this.nextNo(type); const pre = (kv('company').report_prefix || {})[type] || 'DF-' + type.toUpperCase(); return DF.Cloud.nextNo(`${pre}-${new Date().getFullYear()}-`); },
   nextNo(type) { const pre = (kv('company').report_prefix || {})[type] || 'DF-' + type.toUpperCase(); const base = `${pre}-${new Date().getFullYear()}-`; let max = 0; all('reports').forEach(r => { if (r.report_no.startsWith(base)) max = Math.max(max, parseInt(r.report_no.slice(base.length), 10) || 0); }); return base + String(max + 1).padStart(4, '0'); },
@@ -165,26 +227,102 @@ DF.Local = {
   async createReport(b) {
     const site = mem.sites.get(+b.site_id); if (!site) err('Please select a site');
     const a = this.analyse(b.sections); const id = nextId('reports'); const name = this.me().name;
-    const r = { id, report_no: await this.nextNoAsync(b.type), type: b.type, status: 'draft', site_id: site.id, client_id: site.client_id, title: clean(b.title), inspection_date: (b.header || {}).inspection_date || null, header: b.header || {}, sections: b.sections || [], defects: a.defects, defects_count: a.defects.length, items_count: a.count, categories: a.cats, version: 1, created_by: 1, created_by_name: name, updated_by_name: name, created_at: nowSql(), updated_at: nowSql(), deleted: 0 };
+    const header = b.header || {}; if (b.type === 'ppm') Num.fill(b.sections, header, { addCol: false });
+    const team = b.team && CLOUD ? { lead: myUid(), lead_name: name, mode: b.team.mode || 'none', members: (b.team.members || []).map(x => ({ uid: x.uid, name: x.name, part: x.part || null })), parts: b.team.parts || [], done: {}, started_at: nowSql() } : null;
+    const r = { id, report_no: await this.nextNoAsync(b.type), type: b.type, status: 'draft', site_id: site.id, client_id: site.client_id, site_name: site.name, client_name: (mem.clients.get(site.client_id) || {}).name || null, title: clean(b.title), inspection_date: header.inspection_date || null, header, sections: b.sections || [], defects: a.defects, defects_count: a.defects.length, items_count: a.count, categories: a.cats, version: 1, created_by: 1, created_by_name: name, updated_by_name: name, created_at: nowSql(), updated_at: nowSql(), deleted: 0,
+      ...(team ? { team, team_uids: [team.lead, ...team.members.map(x => x.uid)], who: {} } : {}) };
     await put('reports', r); await this.syncRegistry(r); await this.snapshot(r, 'created'); this.log('create_report', 'report', id, r.report_no);
     return this.getReport(id);
   },
   async updateReport(id, b) {
     const r = mem.reports.get(id); if (!r) err('Report not found', 404);
+    if (r._own && r.status !== 'draft') err('The lead already submitted this team report – it cannot be changed any more', 409);
+    if (r._own && r.team && (r.team.done || {})[myUid()] && !b.force) err('You finished your part – ask the lead to reopen it if something must change', 409);
+    if (Array.isArray(b.sections) && (r.type === 'ppm' || r.type === 'checklist')) Num.fill(b.sections, b.header || r.header, { addCol: r.type === 'checklist' });
+    // team report: who changed which item (seen by the lead and admin inside the app only – never printed)
+    let whoNew = null; if (r.team && b.base && Array.isArray(b.sections)) { whoNew = this.whoDelta(b.base.sections, b.sections); }
+    const clLog = r.type === 'checklist' && Array.isArray(b.sections) ? this.eqChanges(r.sections, b.sections) : [];
     if (CLOUD && window.DF_OPEN && r.status === 'approved' && !this.me().perms.includes('reports.approve')) err('This report was approved by the supervisor and is locked', 403);
     if (b.base && Array.isArray(b.sections)) { const mg = window.DFMerge.mergeReport({ header: r.header, sections: r.sections }, b.base, { header: b.header || r.header, sections: b.sections }); b.header = mg.header; b.sections = mg.sections; b.force = true; }
     if (b.base_version && +b.base_version !== r.version && !b.force) { const e = new DF.ApiError('This report was changed in another window. Save anyway to overwrite?', 409, { conflict: true, version: r.version }); throw e; }
     const site = b.site_id ? mem.sites.get(+b.site_id) : mem.sites.get(r.site_id); const a = this.analyse(b.sections);
-    const n = { ...r, header: b.header || r.header, sections: b.sections || r.sections, title: b.title !== undefined ? clean(b.title) : r.title, inspection_date: (b.header || r.header).inspection_date || null, site_id: site ? site.id : r.site_id, client_id: site ? site.client_id : r.client_id, defects: a.defects, defects_count: a.defects.length, items_count: a.count, categories: a.cats, version: r.version + 1, status: r.status === 'approved' ? 'submitted' : r.status, updated_by_name: this.me().name, updated_at: nowSql() };
+    const n = { ...r, header: b.header || r.header, sections: b.sections || r.sections, title: b.title !== undefined ? clean(b.title) : r.title, inspection_date: (b.header || r.header).inspection_date || null, site_id: site ? site.id : r.site_id, client_id: site ? site.client_id : r.client_id, site_name: site ? site.name : r.site_name || null, client_name: site ? (mem.clients.get(site.client_id) || {}).name || null : r.client_name || null, defects: a.defects, defects_count: a.defects.length, items_count: a.count, categories: a.cats, version: r.version + 1, status: r.status === 'approved' ? 'submitted' : r.status, updated_by_name: this.me().name, updated_at: nowSql() };
+    if (whoNew) { n.who = { ...(r.who || {}), ...whoNew }; n._whoNew = whoNew; }
+    if (clLog.length) n.changes = [...(r.changes || []), ...clLog.map(x => ({ ...x, at: nowSql(), by: this.me().name }))].slice(-400);
     if (CLOUD) { // save on top of the latest cloud copy, keeping other technicians' changes
       const self = this, mine = { header: n.header, sections: n.sections };
-      const saved = await DF.Cloud.mergeSave(id, b.base || null, mine, (cur, mg) => { const a2 = self.analyse(mg.sections); return { ...cur, ...n, header: mg.header, sections: mg.sections, defects: a2.defects, defects_count: a2.defects.length, items_count: a2.count, categories: a2.cats, version: (cur.version || 0) + 1 }; });
-      mem.reports.set(id, saved); Object.assign(n, saved);
-    } else await put('reports', n);
+      const saved = await DF.Cloud.mergeSave(id, b.base || null, mine, (cur, mg) => { const a2 = self.analyse(mg.sections); const o = { ...cur, ...n, header: mg.header, sections: mg.sections, defects: a2.defects, defects_count: a2.defects.length, items_count: a2.count, categories: a2.cats, version: (cur.version || 0) + 1 };
+        if (cur.team) { o.team = { ...(n.team || {}), ...cur.team, done: { ...((n.team || {}).done || {}), ...(cur.team.done || {}) } }; o.team_uids = cur.team_uids || n.team_uids; o.status = cur.status; o.who = { ...(cur.who || {}), ...(whoNew || {}) }; }
+        if (clLog.length) o.changes = [...(cur.changes || []), ...clLog.map(x => ({ ...x, at: nowSql(), by: self.me().name }))].slice(-400);
+        return o; });
+      const now = mem.reports.get(id); if (!now || (now.version || 0) <= (saved.version || 0)) mem.reports.set(id, saved); Object.assign(n, saved);
+    } else { delete n._whoNew; await put('reports', n); }
+    if (n.type === 'ppm' && n.header && n.header.from_checklist) this.syncChecklist(n).catch(e => console.warn('checklist sync', e));
     await this.syncRegistry(n); await this.snapshot(n, 'edited', r.status === 'approved' ? 'Approved report edited – returned for re-approval' : null); if (!CLOUD || this.logOnce('edit_' + id)) this.log('edit_report', 'report', id, `${n.report_no} v${n.version}`);
-    return this.getReport(id);
+    return this.getReport(id, { light: true });
   },
-  checklistOf(siteId) { return all('reports').filter(r => r.site_id === siteId && !r.deleted && r.type === 'checklist').sort((a, b) => b.id - a.id)[0] || null; },
+  checklistOf(siteId) { return all('reports').filter(r => r.site_id === siteId && !r.deleted && r.type === 'checklist').sort((a, b) => (b._t ? 1 : 0) - (a._t ? 1 : 0) || b.id - a.id)[0] || null; },
+  // ---- 3.14 helpers
+  identCols(sec) { return ((sec.def || {}).columns || []).filter(c => c.type === 'code' || c.registry || ['floor', 'location', 'level', 'ref', 'qty', 'kind', 'valve_pos', 'mounting'].includes(c.key)); },
+  itemLabel(sec, row) { const c = numCol(sec); return [(c && row[c.key]) || row.ref || row.name || '', row.location || ''].filter(Boolean).join(' – ') || (sec.title || ''); },
+  // which rows / checklist items I changed since the copy I started from (team report: "updated by")
+  whoDelta(baseSecs, secs) {
+    const me = this.me().name, at = nowSql(), uid = myUid(), out = {}; const B = new Map((baseSecs || []).map(x => [x.key, x]));
+    for (const sec of secs || []) { const b = B.get(sec.key);
+      if (sec.mode === 'table') { const R = new Map(((b && b.rows) || []).map(r => [r.k, JSON.stringify(r)])); (sec.rows || []).forEach(r => { if (R.get(r.k) !== JSON.stringify(r)) out[sec.key + '|' + r.k] = { n: me, u: uid, t: at }; }); }
+      else if (sec.mode === 'checklist') { const A = (b && b.answers) || {}; Object.entries(sec.answers || {}).forEach(([k, v]) => { if (JSON.stringify(A[k] || null) !== JSON.stringify(v || null)) out[sec.key + '|i:' + k] = { n: me, u: uid, t: at }; });
+        if (JSON.stringify((b && b.fields) || {}) !== JSON.stringify(sec.fields || {})) out[sec.key + '|f'] = { n: me, u: uid, t: at }; } }
+    return Object.keys(out).length ? out : null;
+  },
+  // equipment changes between two versions of a checklist (by row): added, removed, location / capacity / type …
+  eqChanges(oldSecs, newSecs) {
+    const out = []; const O = new Map((oldSecs || []).map(x => [x.key, x]));
+    for (const sec of newSecs || []) { if (sec.mode !== 'table') continue; const o = O.get(sec.key); const title = sec.title || '';
+      if (!o) { if ((sec.rows || []).length) out.push({ sec: title, item: title, change: `New system – ${(sec.rows || []).length} item(s)` }); continue; }
+      const cols = this.identCols(sec); const R = new Map((o.rows || []).map(r => [r.k, r])); const keep = new Set();
+      for (const r of sec.rows || []) { const p = R.get(r.k); if (!p) { out.push({ sec: title, item: this.itemLabel(sec, r), change: 'Added' }); continue; } keep.add(r.k);
+        const ch = cols.filter(c => String(p[c.key] ?? '') !== String(r[c.key] ?? '')).map(c => `${c.short || c.label}: ${p[c.key] || '–'} → ${r[c.key] || '–'}`); if (ch.length) out.push({ sec: title, item: this.itemLabel(sec, r), change: ch.join(' · ') }); }
+      (o.rows || []).filter(r => !keep.has(r.k) && !(sec.rows || []).some(x => x.k === r.k)).forEach(r => out.push({ sec: title, item: this.itemLabel(o, r), change: 'Removed' })); }
+    for (const o of oldSecs || []) if (o.mode === 'table' && !(newSecs || []).some(x => x.key === o.key) && (o.rows || []).length) out.push({ sec: o.title || '', item: o.title || '', change: `System removed – ${(o.rows || []).length} item(s)` });
+    return out;
+  },
+  // 3.14: equipment changed during a visit (location, capacity, type, new or removed items) is saved in the site checklist at once –
+  // the check results (OK / faulty) are never copied. Only for reports started from the site checklist.
+  syncChecklist(rep) { // one after another per checklist – two at once could leave this phone with the older copy
+    this._clQ = this._clQ || {}; const k = rep.site_id; const run = () => this._syncChecklist(rep);
+    const p = (this._clQ[k] || Promise.resolve()).then(run, run); this._clQ[k] = p.catch(() => {}); return p;
+  },
+  async _syncChecklist(rep) {
+    const cl = this.checklistOf(rep.site_id); if (!cl || cl.id === rep.id) return;
+    const sigOf = secs => JSON.stringify((secs || []).map(x => [x.template, x.unit || '', x.mode === 'table' ? (x.rows || []).map(r => [r.k, ...this.identCols(x).map(c => r[c.key] ?? '')]) : x.fields || {}]));
+    this._clSig = this._clSig || {}; const sig = sigOf(rep.sections) + JSON.stringify((rep.header || {}).cl_removed || {}); if (this._clSig[rep.id] === sig) return; this._clSig[rep.id] = sig;
+    const secs = clone(cl.sections || []); const log = []; const removed = (rep.header || {}).cl_removed || {}; const who = this.me().name; const no = rep.report_no || '';
+    for (const rs of rep.sections || []) {
+      if (rs.mode !== 'table' && rs.mode !== 'checklist') continue;
+      let cs = secs.find(x => x.template === rs.template && (x.unit || '') === (rs.unit || '') && x.title === rs.title) || secs.find(x => x.template === rs.template && (x.unit || '') === (rs.unit || ''));
+      if (!cs) { const n = clone(rs); n.key = Math.random().toString(36).slice(2, 12); n.comments = ''; n.corrective = '';
+        if (n.mode === 'table') { const cols = this.identCols(n).map(c => c.key); n.rows = (n.rows || []).map(r => { const o = { k: r.k }; cols.forEach(c => { if (r[c] != null && r[c] !== '') o[c] = r[c]; }); return o; }); }
+        if (n.mode === 'checklist') n.answers = {}; secs.push(n); log.push({ sec: rs.title || '', item: rs.title || '', change: 'New system added on site' }); continue; }
+      if (rs.mode === 'checklist') { const f = rs.fields || {}; cs.fields = cs.fields || {}; const ch = Object.keys(f).filter(k => String(f[k] ?? '') !== String(cs.fields[k] ?? '')); if (ch.length) { ch.forEach(k => { cs.fields[k] = f[k]; }); log.push({ sec: rs.title || '', item: rs.unit || rs.title || '', change: 'Details: ' + ch.join(', ') }); } continue; }
+      const rc = numCol(rs); if (rc && !numCol(cs)) cs.def.columns = [clone(rc), ...(cs.def.columns || [])];
+      const cols = this.identCols(rs); const nc = numCol(cs); cs.rows = cs.rows || [];
+      for (const rr of rs.rows || []) {
+        let cr = cs.rows.find(x => x.k === rr.k) || (nc && rr[nc.key] ? cs.rows.find(x => numKey(x[nc.key]) === numKey(rr[nc.key])) : null);
+        if (!cr) { const o = { k: rr.k }; cols.forEach(c => { if (rr[c.key] != null && rr[c.key] !== '') o[c.key] = rr[c.key]; }); cs.rows.push(o); log.push({ sec: rs.title || '', item: this.itemLabel(rs, rr), change: 'Added' }); continue; }
+        const ch = cols.filter(c => String(cr[c.key] ?? '') !== String(rr[c.key] ?? '') && !(rr[c.key] == null || rr[c.key] === '') ).map(c => { const t = `${c.short || c.label}: ${cr[c.key] || '–'} → ${rr[c.key]}`; cr[c.key] = rr[c.key]; return t; });
+        if (ch.length) log.push({ sec: rs.title || '', item: this.itemLabel(rs, rr), change: ch.join(' · ') });
+      }
+      for (const [k, v] of Object.entries(removed)) { const why = typeof v === 'string' ? v : (v && v.why) || ''; const no = v && typeof v === 'object' ? v.no : '';
+        if ((rs.rows || []).some(x => x.k === k)) continue; // put back after removing: keep it
+        const i = cs.rows.findIndex(x => x.k === k || (nc && no && numKey(x[nc.key]) === numKey(no))); if (i >= 0) { const gone = cs.rows.splice(i, 1)[0]; log.push({ sec: rs.title || '', item: this.itemLabel(cs, gone), change: 'Removed' + (why ? ' – ' + why : '') }); } }
+    }
+    if (!log.length) return;
+    const entries = log.map(x => ({ ...x, at: nowSql(), by: who, report: no }));
+    const build = (cur, mg) => ({ ...cur, header: mg.header, sections: mg.sections, version: (cur.version || 0) + 1, updated_by_name: who, updated_at: nowSql(), changes: [...(cur.changes || []), ...entries].slice(-400) });
+    if (CLOUD) { const base = clone({ header: cl.header, sections: cl.sections }); const saved = await DF.Cloud.mergeSave(cl.id, base, { header: cl.header, sections: secs }, build); const now = mem.reports.get(cl.id); if (!now || (now.version || 0) <= (saved.version || 0)) mem.reports.set(cl.id, { ...saved, _t: cl._t }); }
+    else await put('reports', build(cl, { header: cl.header, sections: secs }));
+    if (DF.onChecklistSynced) DF.onChecklistSynced(entries.length, cl);
+  },
   // an app update can improve a built-in checklist (its definition carries a 'rev'); sections copied from an older
   // checklist get the new layout, and the values they had are carried over. Returns true when something changed.
   upDefs(sections) {
@@ -213,6 +351,7 @@ DF.Local = {
     if ((mem.reports.get(id) || {}).type === 'checklist') err('A site checklist is not submitted. Start a report from it.');
     if (CLOUD && act !== 'submit' && !this.me().perms.includes('reports.approve')) err('Only the administrator can approve or return reports', 403);
     const r = mem.reports.get(id); const to = { submit: 'submitted', approve: 'approved', return: 'draft' }[act];
+    if (r && r._own && act === 'submit') err('Only the lead (' + ((r.team || {}).lead_name || 'report owner') + ') submits a team report. Tap “Finish my part” when you are done.', 403);
     const again = act === 'submit' && r.type !== 'ppm' && r.status === 'submitted' && r.correcting; // generated again after a correction
     if (act === 'submit' && r.status !== 'draft' && !again) err('This report was already sent');
     const n = { ...r, ...(act === 'submit' ? { submitted_once: true, submitted_at: again ? r.submitted_at || nowSql() : nowSql(), correcting: false, ...(again ? { corrected_at: nowSql() } : {}) } : {}), status: to, updated_at: nowSql(), approved_by_name: act === 'approve' ? this.me().name : act === 'return' ? null : r.approved_by_name, approved_at: act === 'approve' ? nowSql() : r.approved_at };
@@ -220,21 +359,23 @@ DF.Local = {
     if (CLOUD && window.DF_OPEN) { if (act === 'submit') { if (n.type === 'ppm') DF.Cloud.queue(n).catch(e => console.warn('queue', e)); DF.Cloud.submitted(n, again); } else DF.Cloud.unqueue(id); } // supervisor's Approvals list
     return this.getReport(id);
   },
-  async getReport(id) {
+  async getReport(id, opt = {}) { // opt.light: after a save – the version history is not fetched (it waited behind the uploads)
     const r = mem.reports.get(id); if (!r || r.deleted) err('Report not found', 404);
     const s = mem.sites.get(r.site_id) || {}; const atts = all('attachments').filter(a => a.report_id === id).sort((a, b) => a.id - b.id);
     for (const a of atts) a.url = await attUrl(a);
-    return { ...clone(r), site_name: s.name, site_address: s.address, site_city: s.city, client_name: (mem.clients.get(r.client_id) || {}).name || null,
-      attachments: atts.map(a => ({ ...a })), history: (CLOUD ? await DF.Cloud.history(id).catch(() => []) : all('history')).filter(h => h.report_id === id).sort((a, b) => b.id - a.id).map(({ snapshot, ...h }) => h), shares: [],
+    return { ...clone(r), site_name: s.name || r.site_name, site_name_ar: s.name_ar || null, site_address: s.address, site_city: s.city, client_name: (mem.clients.get(r.client_id) || {}).name || r.client_name || null, client_name_ar: (mem.clients.get(r.client_id) || {}).name_ar || null,
+      attachments: atts.map(a => ({ ...a })), history: opt.light ? [] : (CLOUD ? await DF.Cloud.history(id).catch(() => []) : all('history')).filter(h => h.report_id === id).sort((a, b) => b.id - a.id).map(({ snapshot, ...h }) => h), shares: [],
       can: CLOUD ? (() => { const pm = this.me().perms; const ap = pm.includes('reports.approve'); const locked = window.DF_OPEN && ((r.status === 'approved' && !ap) // approved by the supervisor: locked
           || (r.status === 'submitted' && r.type !== 'ppm' && !r.correcting)); // Emergency / Installation / Repair after Generate: locked until 'Correct'
-        return { edit: !locked, approve: ap, delete: pm.includes('reports.delete') && !locked, share: true }; })() : { edit: true, approve: true, delete: true, share: true } };
+        if (r._own) { const fin = !!(r.team && (r.team.done || {})[myUid()]); return { edit: r.status === 'draft' && !fin, approve: false, delete: false, share: false, member: true, finished: fin }; } // someone else's team report
+        return { edit: !locked, approve: ap, delete: pm.includes('reports.delete') && !locked && !(r._t && r.type === 'checklist' && !ap), share: true, lead: !!r.team }; })() : { edit: true, approve: true, delete: true, share: true } };
   },
   async addPhotos(id, fd) {
     const out = [];
+    const rep = mem.reports.get(id) || {}; const team = rep.team && rep.team_uids ? rep.team_uids : null;
     for (const f of fd.getAll('files')) { const aid = nextId('attachments');
-      await putBlob(aid, f);
-      const a = { id: aid, report_id: id, equipment_code: fd.get('equipment_code') || null, section_key: fd.get('section_key') || null, row_key: fd.get('row_key') || null, filename: f.name, original_name: f.name, mime: f.type || 'image/jpeg', size: f.size, description: fd.get('description') || null, created_at: nowSql() };
+      await putBlob(aid, f, team);
+      const a = { id: aid, report_id: id, equipment_code: fd.get('equipment_code') || null, section_key: fd.get('section_key') || null, row_key: fd.get('row_key') || null, filename: f.name, original_name: f.name, mime: f.type || 'image/jpeg', size: f.size, description: fd.get('description') || null, created_at: nowSql(), ...(team ? { team_uids: team, by: this.me().name, _t: 1 } : {}) };
       await put('attachments', a); urls.set(aid, URL.createObjectURL(f)); out.push({ ...a, url: urls.get(aid) }); }
     return out;
   },

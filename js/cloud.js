@@ -13,6 +13,11 @@ const idOf = s => (/^\d+$/.test(s) ? +s : s);
 // Open website: anyone can create an account, and each account has its own private workspace (users/<uid>/…)
 const OPEN = !!window.DF_OPEN; const OTP_DAYS = 30;
 const col = c => (OPEN ? db.collection('users').doc(user.uid).collection(c) : db.collection(c));
+// 3.14 team data: sites, clients, site checklists and team-report photos shared by everyone with checklist access
+const TEAM = { sites: 'tsites', clients: 'tclients', reports: 'tchecklists', attachments: 'tatt', blobs: 'tblobs' };
+const strip = d => { if (!d || typeof d !== 'object') return d; const o = {}; for (const k of Object.keys(d)) if (k[0] !== '_') o[k] = d[k]; return o; }; // _t, _own, _whoNew, _merge: only on this phone
+// where a record is kept: a team record in the company collection, someone else's team report in his workspace, else my own
+const pathOf = (c, id, data) => data && data._own ? `users/${data._own}/${c}/${id}` : data && data._t && TEAM[c] ? `${TEAM[c]}/${id}` : (OPEN ? `users/${user.uid}/${c}/${id}` : `${c}/${id}`);
 // the company's supervisor (main administrator); more supervisors can be added from the app (collection supervisors/)
 const SUP_EMAIL = 'diamondfalconforsafety@gmail.com';
 const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -24,7 +29,7 @@ const Pend = {
   open() { if (this.db) return this.db; this.db = new Promise((res, rej) => { const q = indexedDB.open('dfs_pending', 1); q.onupgradeneeded = () => q.result.createObjectStore('p', { keyPath: 'k' }); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); return this.db; },
   async tx(mode, fn) { const d = await this.open(); return new Promise((res, rej) => { const t = d.transaction('p', mode); const r = fn(t.objectStore('p')); t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error); }); },
   key: (c, id) => user.uid + '|' + c + '|' + id,
-  async add(c, id, data) { const e = { k: Pend.key(c, id), uid: user.uid, c, id: String(id), data, at: Date.now() + Math.random() }; try { await this.tx('readwrite', s => s.put(e)); } catch (x) { console.warn('pending', x);
+  async add(c, id, data, p) { const e = { k: Pend.key(c, id), uid: user.uid, c, id: String(id), data, p: p || null, at: Date.now() + Math.random() }; try { await this.tx('readwrite', s => s.put(e)); } catch (x) { console.warn('pending', x);
       // the phone could not keep its safety copy (storage full or blocked): say so at once, the cloud copy is still tried
       if (!Pend._warned && DF.toast) { Pend._warned = true; setTimeout(() => { Pend._warned = false; }, 60000); DF.toast('This phone\'s storage is full – free some space so work is kept safely when there is no internet', 'err', 10000); } }
     Pend.changed(); return e.at; },
@@ -53,8 +58,8 @@ function reconcile(id, cur) {
   } catch (e) { console.warn('reconcile', e); recent.delete(id); }
 }
 function send(c, id, data) {
-  const ref = col(c).doc(String(id)); const ready = Pend.add(c, id, data);
-  const pr = ready.then(at => ref.set(data).then(() => Pend.done(c, id, at), e => { console.warn('save', c, id, e);
+  const p = pathOf(c, id, data); const ref = db.doc(p); const out = strip(data); const ready = Pend.add(c, id, data, p);
+  const pr = ready.then(at => ref.set(out).then(() => Pend.done(c, id, at), e => { console.warn('save', c, id, e);
     const why = String(e && (e.code || e.message));
     // refused by the database rules (e.g. an approved report): it can never be sent, so drop it and say so
     if (/permission/i.test(why)) { Pend.done(c, id, at); if (DF.toast) DF.toast('Could not save to the cloud: ' + (e.message || e.code), 'err', 8000); }
@@ -105,12 +110,15 @@ const C = DF.Cloud = {
       if (!ok) { await auth.signOut(); user = null; const e = new Error('Please sign in'); e.auth = true; throw e; }
     }
     await C.ensureMember();
+    if (OPEN) await C.roles();
+    mem.inbox = mem.inbox || new Map();
+    const teamReady = OPEN ? C.watchTeam() : Promise.resolve();
     await Promise.all(COLLS.map(c => new Promise((res, rej) => {
       let first = true, asked = false;
       let q = col(c); if (c === 'activity') q = q.orderBy('id', 'desc').limit(300);
       const t = setTimeout(() => { if (first) { first = false; res(); } }, 12000);
       q.onSnapshot(snap => {
-        snap.docChanges().forEach(ch => { const id = idOf(ch.doc.id); if (ch.type === 'removed') mem[c].delete(id); else { mem[c].set(id, ch.doc.data()); if (c === 'reports' && !ch.doc.metadata.hasPendingWrites) reconcile(id, ch.doc.data()); } });
+        snap.docChanges().forEach(ch => { const id = idOf(ch.doc.id); if (ch.type === 'removed') { const o = mem[c].get(id); if (!o || (!o._t && !o._own)) mem[c].delete(id); } else { mem[c].set(id, ch.doc.data()); if (c === 'reports' && !ch.doc.metadata.hasPendingWrites) reconcile(id, ch.doc.data()); } });
         if (first && snap.empty && snap.metadata.fromCache && navigator.onLine) { // wait for the server copy on a new phone
           // an empty list gets no second event from the server, so ask the server once instead of waiting 12 seconds
           if (!asked) { asked = true; q.get({ source: 'server' }).then(s => { if (first && s.empty) { first = false; clearTimeout(t); res(); } }).catch(() => {}); }
@@ -119,24 +127,98 @@ const C = DF.Cloud = {
         if (first) { first = false; clearTimeout(t); res(); } else if (DF.onCloudChange) DF.onCloudChange(c);
       }, e => { if (first) { first = false; rej(e); } else console.warn(c, e); });
     })));
+    await teamReady;
     member = mem.members.get(user.uid);
     await C.resendPending();
     if (OPEN) await C.afterOpenInit();
   },
   // open website: am I a supervisor? + my entry in the supervisor's user list + reports already waiting for approval
   async afterOpenInit() {
+    if (C.sup === undefined) await C.roles();
+    if (C.tAccess && DF.Team && DF.Team.migrate) DF.Team.migrate().catch(e => console.warn('team migrate', e));
+    const reps = [...mem.reports.values()].filter(r => !r.deleted && r.type !== 'checklist' && !r._own && !r._t);
+    C.peopleStats(true);
+    C.syncQueue(reps).catch(e => console.warn('queue sync', e));
+  },
+  // who am I: supervisor (administrator), Report File (accountant), and – 3.14 – team checklist access given by the administrator
+  async roles() {
     C.sup = (user.email || '').toLowerCase() === SUP_EMAIL;
     if (!C.sup) { try { C.sup = (await db.collection('supervisors').doc(user.uid).get()).exists; } catch { C.sup = false; } }
     // Report File account (accountant): reads every submitted report, prints / sends them, changes nothing
     C.filer = false; if (!C.sup) { try { C.filer = (await db.collection('filers').doc(user.uid).get()).exists; } catch { C.filer = false; } }
-    const reps = [...mem.reports.values()].filter(r => !r.deleted && r.type !== 'checklist');
-    C.peopleStats(true);
-    C.syncQueue(reps).catch(e => console.warn('queue sync', e));
+    C.tAccess = false; C.tInfo = null; C.rulesOld = false;
+    try { const d = await db.collection('team').doc(user.uid).get(); C.tInfo = d.exists ? d.data() : null; C.tAccess = C.sup || d.exists; }
+    catch (e) { C.tAccess = false; if (/permission/i.test(String(e && (e.code || e.message)))) C.rulesOld = true; } // database rules 3.14 not published yet: everyone works as before
+    if (C.sup && C.rulesOld) C.tAccess = false;
+    // the administrator is in the team list himself, so a technician can invite him into a team report
+    if (C.sup && !C.rulesOld && !C.tInfo) db.collection('team').doc(user.uid).set({ uid: user.uid, email: user.email || '', name: C.me().name, sup: true, added_at: nowSql() }).catch(() => {});
+  },
+  // live copies of the company's team data (only with checklist access), my invitations and the team reports I joined
+  watchTeam() {
+    const tw = [];
+    const live = (q, onDocs, label) => new Promise(res => { let first = true; const t = setTimeout(() => { if (first) { first = false; res(); } }, 12000);
+      const off = q.onSnapshot(snap => { onDocs(snap); if (first) { first = false; clearTimeout(t); res(); } else if (DF.onCloudChange) DF.onCloudChange(label); },
+        e => { console.warn('team', label, e); if (/permission/i.test(String(e && (e.code || e.message))) && label !== 'inbox') { if (label === 'sites') { C.tAccess = false; C.teamErr = e; } } if (first) { first = false; clearTimeout(t); res(); } });
+      C._offs.push(off); });
+    C._offs = C._offs || [];
+    // access given or removed by the administrator while the app is open: applied at once
+    if (!C.rulesOld && !C.sup) { const off = db.collection('team').doc(user.uid).onSnapshot(d => {
+        if (d.metadata.fromCache) return; C.tInfo = d.exists ? d.data() : null;
+        if (!d.exists && C.tAccess) C.revokeTeam();
+        else if (d.exists && !C.tAccess) { C.tAccess = true; if (DF.toast) DF.toast(window.DF_LANG !== 'en' ? 'تم منحك صلاحية قوائم الفريق – جاري التحميل…' : 'You now have team checklist access – loading the company sites…', 'ok', 5000); setTimeout(() => { if (!(DF.Editor && DF.Editor.dirty)) location.reload(); }, 2500); }
+      }, () => {}); C._selfOff = off; }
+    if (C.tAccess) for (const [c, tc] of [['sites', 'tsites'], ['clients', 'tclients'], ['reports', 'tchecklists']]) tw.push(live(db.collection(tc), snap => snap.docChanges().forEach(ch => { const id = idOf(ch.doc.id); if (ch.type === 'removed') { if ((mem[c].get(id) || {})._t) mem[c].delete(id); } else mem[c].set(id, { ...ch.doc.data(), _t: 1 }); }), c));
+    if (!C.rulesOld) {
+      tw.push(live(db.collection('tatt').where('team_uids', 'array-contains', user.uid), snap => snap.docChanges().forEach(ch => { const id = idOf(ch.doc.id); if (ch.type === 'removed') mem.attachments.delete(id); else mem.attachments.set(id, { ...ch.doc.data(), _t: 1 }); }), 'attachments'));
+      tw.push(live(db.collection('inbox').where('to', '==', user.uid), snap => { snap.docChanges().forEach(ch => { if (ch.type === 'removed') mem.inbox.delete(ch.doc.id); else mem.inbox.set(ch.doc.id, ch.doc.data()); }); C.followJoined(); }, 'inbox'));
+    }
+    return Promise.all(tw);
+  },
+  // the administrator removed my team access: the company's sites, clients and checklists disappear from this phone at once
+  revokeTeam() {
+    C.tAccess = false; (C._offs || []).forEach(f => { try { f(); } catch {} }); C._offs = [];
+    for (const c of ['sites', 'clients', 'reports', 'attachments']) for (const [id, o] of [...mem[c].entries()]) if (o && o._t) mem[c].delete(id);
+    if (DF.toast) DF.toast(window.DF_LANG !== 'en' ? 'أزال المدير صلاحية قوائم الفريق – مواقع الشركة لم تعد ظاهرة' : 'The administrator removed your team checklist access – the company sites are hidden', 'warn', 8000);
+    if (DF.loadRef) DF.loadRef(true).then(() => { if (!(DF.Editor && DF.Editor.dirty)) DF.render(); }).catch(() => {});
+  },
+  // team reports of other leads that I joined: a live copy of each (the lead's own report – not a copy)
+  followJoined() {
+    C._joined = C._joined || new Map();
+    for (const inv of mem.inbox.values()) {
+      if (inv.kind !== 'invite' || !inv.accepted || C._joined.has(inv.rid)) continue;
+      const rid = idOf(String(inv.rid)), lead = inv.from;
+      const off = db.collection('users').doc(lead).collection('reports').doc(String(rid)).onSnapshot(d => {
+        if (!d.exists || d.data().deleted) { mem.reports.delete(rid); } else mem.reports.set(rid, { ...d.data(), _own: lead });
+        if (DF.onCloudChange) DF.onCloudChange('reports');
+      }, e => { console.warn('joined', rid, e); mem.reports.delete(rid); });
+      C._joined.set(inv.rid, off);
+    }
+  },
+  // ---- 3.14 team helpers (used by team.js)
+  team: {
+    db: () => db,
+    me: () => ({ uid: user.uid, name: C.me().name, email: user.email }),
+    async access() { const s = await db.collection('team').get(); return s.docs.map(d => d.data()); },
+    async setAccess(p, on, extra) { const ref = db.collection('team').doc(p.uid); if (on) await ref.set({ uid: p.uid, email: p.email || '', name: p.name || '', added_by: C.me().name, added_at: nowSql(), ...(extra || {}) }, { merge: true }); else await ref.delete(); },
+    async setPref(uid, patch) { await db.collection('team').doc(uid).set(patch, { merge: true }); },
+    // a message for one person (invitation to a team report, "finished his part", new team checklist)
+    async inbox(to, msg) { const id = String(C.uid()); await db.collection('inbox').doc(id).set(clean({ id, to, from: user.uid, from_name: C.me().name, at: nowSql(), ...msg })); return id; },
+    async inboxUpdate(id, patch) { await db.collection('inbox').doc(String(id)).set(patch, { merge: true }); },
+    async inboxDel(id) { await db.collection('inbox').doc(String(id)).delete().catch(() => {}); },
+    inboxList: () => [...(mem.inbox || new Map()).values()].sort((a, b) => (b.at || '').localeCompare(a.at || '')),
+    follow: () => C.followJoined(),
+    // a team checklist / site / client: copy one of my own records into the company collection
+    async toTeam(c, obj) { const o = { ...obj, _t: 1 }; mem[c].set(o.id, o); await new Promise(r => { send(c, o.id, clean(o)).then(r, r); setTimeout(r, 4000); }); return o; },
+    async dropOwn(c, id) { await col(c).doc(String(id)).delete().catch(() => {}); },
+    async names(id) { try { const d = await db.collection('tnames').doc(id).get(); return d.exists ? d.data() : null; } catch { return null; } },
+    async allNames() { try { const s = await db.collection('tnames').get(); return s.docs.map(d => d.data()); } catch { return []; } },
+    async saveName(id, v) { try { await db.collection('tnames').doc(id).set(v); } catch {} },
+    async teamAttachments(rid) { try { const s = await db.collection('tatt').where('report_id', '==', rid).get(); return s.docs.map(d => d.data()); } catch { return []; } },
   },
   // my line in the supervisor's user list (written only when the numbers change)
   peopleStats(force) {
-    const reps = [...mem.reports.values()].filter(r => !r.deleted && r.type !== 'checklist');
-    const v = { uid: user.uid, email: user.email, name: C.me().name, reports: reps.length, waiting: reps.filter(r => r.status === 'submitted' && r.type === 'ppm').length, approved: reps.filter(r => r.status === 'approved').length };
+    const reps = [...mem.reports.values()].filter(r => !r.deleted && r.type !== 'checklist' && !r._own && !r._t);
+    const v = { uid: user.uid, email: user.email, name: C.me().name, created: (member || {}).created_at || null, reports: reps.length, waiting: reps.filter(r => r.status === 'submitted' && r.type === 'ppm').length, approved: reps.filter(r => r.status === 'approved').length };
     const k = JSON.stringify(v); if (!force && k === C._ps) return; C._ps = k;
     db.collection('people').doc(user.uid).set({ ...v, last_seen: nowSql() }, { merge: true }).catch(e => console.warn('people', e));
   },
@@ -173,8 +255,8 @@ const C = DF.Cloud = {
     },
     async library(uid) {
       const [reps, sites, clis] = await Promise.all([C.rf.reports(uid), db.collection('users').doc(uid).collection('sites').get(), db.collection('users').doc(uid).collection('clients').get()]);
-      const S = new Map(sites.docs.map(d => [d.data().id, d.data()])), K = new Map(clis.docs.map(d => [d.data().id, d.data()]));
-      return reps.map(r => ({ ...r, site_name: (S.get(r.site_id) || {}).name || r.site_name || '', client_name: (K.get(r.client_id) || {}).name || '' }));
+      const S = new Map(sites.docs.map(d => [d.data().id, d.data()])), K = new Map(clis.docs.map(d => [d.data().id, d.data()])); await C.teamNames(S, K);
+      return reps.map(r => ({ ...r, site_name: (S.get(r.site_id) || {}).name || r.site_name || '', client_name: (K.get(r.client_id) || {}).name || r.client_name || '' }));
     },
     watchFiling(cb, onErr) { return db.collection('filing').onSnapshot(s => cb(new Map(s.docs.map(d => [d.id, d.data()]))), e => { console.warn('filing', e); if (onErr) onErr(e); }); },
     async filing() { const s = await db.collection('filing').get(); return new Map(s.docs.map(d => [d.id, d.data()])); },
@@ -187,11 +269,22 @@ const C = DF.Cloud = {
     async history(uid, rid) { const s = await db.collection('feed').where('uid', '==', uid).where('rid', '==', rid).get(); return s.docs.map(d => d.data()).sort((a, b) => (a.at || '').localeCompare(b.at || '')); },
   },
   _mem: () => mem,
+  // site and client names from the company's team collections (cached for a minute)
+  async teamNames(S, K) {
+    if (!C._tn || Date.now() - C._tn.at > 60000) { C._tn = { at: Date.now(), s: [], c: [] }; try { const [a, b] = await Promise.all([db.collection('tsites').get(), db.collection('tclients').get()]); C._tn.s = a.docs.map(d => d.data()); C._tn.c = b.docs.map(d => d.data()); } catch {} }
+    C._tn.s.forEach(x => { if (!S.has(x.id)) S.set(x.id, x); }); C._tn.c.forEach(x => { if (!K.has(x.id)) K.set(x.id, x); });
+  },
   // changes kept on this phone that the cloud never confirmed: put them back in the app and send them again
   async resendPending() {
     const list = (await Pend.mine()).sort((a, b) => a.at - b.at); if (!list.length) { Pend.changed(); return; }
-    for (const e of list) { const id = idOf(e.id); if (e.c !== 'blobs' && mem[e.c]) mem[e.c].set(id, e.data); col(e.c).doc(e.id).set(e.data).then(() => Pend.done(e.c, e.id, e.at), x => { console.warn('resend', x); if (/permission|invalid/i.test(String(x && (x.code || x.message)))) Pend.done(e.c, e.id, e.at); }); }
+    const one = e => (e.p ? db.doc(e.p) : col(e.c).doc(e.id)).set(strip(e.data)).then(() => Pend.done(e.c, e.id, e.at), x => { console.warn('resend', x); if (/permission|invalid/i.test(String(x && (x.code || x.message)))) Pend.done(e.c, e.id, e.at); });
+    const group = []; // 3.14: small records (equipment register, activity) go up in groups of 400 – a day offline is sent in seconds
+    for (const e of list) { const id = idOf(e.id); if (e.data && e.data._merge) { const d = { ...e.data }; delete d._merge; mem[e.c].set(id, d); continue; } if (e.c !== 'blobs' && mem[e.c]) mem[e.c].set(id, e.data);
+      if (e.c === 'equipment' || e.c === 'activity') group.push(e); else one(e); }
+    for (let i = 0; i < group.length; i += 400) { const part = group.slice(i, i + 400); const b = db.batch(); part.forEach(e => b.set(e.p ? db.doc(e.p) : col(e.c).doc(e.id), strip(e.data)));
+      b.commit().then(() => part.forEach(e => Pend.done(e.c, e.id, e.at)), x => { console.warn('resend group', x); part.forEach(one); }); }
     Pend.changed(); C._restored = list.filter(e => e.c !== 'blobs').length + list.filter(e => e.c === 'blobs').length;
+    if (list.some(e => e.data && e.data._merge)) setTimeout(() => C.flushShared(), 500);
   },
   pendingCount: () => Pend.count(),
   async seenNotice(id) { await col('notices').doc(String(id)).delete().catch(() => {}); },
@@ -208,18 +301,25 @@ const C = DF.Cloud = {
     // reports of one account with their site and client names (for the report library)
     async library(uid) {
       const [reps, sites, clis] = await Promise.all([C.sv.reports(uid), C.sv.ucol(uid, 'sites').get(), C.sv.ucol(uid, 'clients').get()]);
-      const S = new Map(sites.docs.map(d => [d.data().id, d.data()])), K = new Map(clis.docs.map(d => [d.data().id, d.data()]));
-      return reps.map(r => ({ ...r, site_name: (S.get(r.site_id) || {}).name || r.site_name || '', client_name: (K.get(r.client_id) || {}).name || '' }));
+      const S = new Map(sites.docs.map(d => [d.data().id, d.data()])), K = new Map(clis.docs.map(d => [d.data().id, d.data()])); await C.teamNames(S, K);
+      return reps.map(r => ({ ...r, site_name: (S.get(r.site_id) || {}).name || r.site_name || '', client_name: (K.get(r.client_id) || {}).name || r.client_name || '' }));
     },
     async report(uid, id) {
       const d = await C.sv.ucol(uid, 'reports').doc(String(id)).get(); if (!d.exists) return null;
       const r = d.data(); const [site, cli, comp, atts] = await Promise.all([
         r.site_id ? C.sv.ucol(uid, 'sites').doc(String(r.site_id)).get() : null, r.client_id ? C.sv.ucol(uid, 'clients').doc(String(r.client_id)).get() : null,
         C.sv.ucol(uid, 'kv').doc('company').get(), C.sv.ucol(uid, 'attachments').where('report_id', '==', r.id).get()]);
-      const s = site && site.exists ? site.data() : {}; const c = (comp.exists && comp.data().value) || {};
-      const list = atts.docs.map(x => x.data()).sort((a, b) => a.id - b.id);
-      await Promise.all(list.map(async a => { try { const b = await C.sv.ucol(uid, 'blobs').doc(String(a.id)).get(); a.url = b.exists ? b.data().data : ''; } catch { a.url = ''; } }));
-      return { ...r, site_name: s.name, site_address: s.address, site_city: s.city, client_name: cli && cli.exists ? cli.data().name : null, attachments: list,
+      const c = (comp.exists && comp.data().value) || {};
+      let list = atts.docs.map(x => x.data());
+      if (r.team) { try { const ta = await db.collection('tatt').where('report_id', '==', r.id).get(); list = list.concat(ta.docs.map(x => ({ ...x.data(), _t: 1 }))); } catch {} }
+      list.sort((a, b) => a.id - b.id);
+      await Promise.all(list.map(async a => { try { const b = await (a._t ? db.collection('tblobs') : C.sv.ucol(uid, 'blobs')).doc(String(a.id)).get(); a.url = b.exists ? b.data().data : ''; } catch { a.url = ''; } }));
+      // sites and clients moved to the company's team collections (3.14): look there when the account has none
+      let sd = site && site.exists ? site.data() : null, cd = cli && cli.exists ? cli.data() : null;
+      if (!sd && r.site_id) { try { const t = await db.collection('tsites').doc(String(r.site_id)).get(); if (t.exists) sd = t.data(); } catch {} }
+      if (!cd && r.client_id) { try { const t = await db.collection('tclients').doc(String(r.client_id)).get(); if (t.exists) cd = t.data(); } catch {} }
+      const s2 = sd || {};
+      return { ...r, site_name: s2.name || r.site_name, site_address: s2.address, site_city: s2.city, client_name: cd ? cd.name : (r.client_name || null), attachments: list,
         company: { ...c, logo_url: c.logo_data || 'img/logo.png', logo_file: c.logo_data ? 'custom' : null } };
     },
     // approve or return someone's report: status on the report, a line in its history, a notice for the technician
@@ -261,27 +361,36 @@ const C = DF.Cloud = {
     return { id: user.uid, name: m.name || user.email, email: user.email, phone: m.phone || '', job_title: m.job_title || '', role: admin ? 'admin' : 'technician', status: 'active', created_at: m.created_at, perms };
   },
   uid: () => Date.now() * 1000 + Math.floor(Math.random() * 1000),
+  // many records of one collection in one go: each still gets its safety copy on the phone; sent in groups of 400 (one upload each)
+  putMany(store, objs) {
+    const list = objs.map(o => ({ o: clean(o), p: pathOf(store, o.id, o) }));
+    (async () => { const ats = []; for (const x of list) ats.push(await Pend.add(store, x.o.id, x.o, x.p));
+      for (let i = 0; i < list.length; i += 400) { const part = list.slice(i, i + 400), pa = ats.slice(i, i + 400); const b = db.batch(); part.forEach(x => b.set(db.doc(x.p), strip(x.o)));
+        b.commit().then(() => part.forEach((x, j) => Pend.done(store, x.o.id, pa[j])), e => { console.warn('batch', e); part.forEach(x => send(store, x.o.id, x.o)); }); } })(); // a refused group falls back to one by one
+    return Promise.resolve();
+  },
   put(store, obj) { if (store === 'blobs') return C.putBlob(obj.id, obj.blob); send(store, obj.id, clean(obj)); return Promise.resolve(); }, // never waits for the internet
-  del(store, id) { return col(store).doc(String(id)).delete(); },
+  del(store, id, obj) { return db.doc(pathOf(store, id, obj)).delete(); },
   // photos are stored inside the database (free plan has no file storage), compressed to stay small
   async shrink(blob, max, q) {
     try { const bmp = await createImageBitmap(blob); const sc = Math.min(1, max / Math.max(bmp.width, bmp.height)); const c = document.createElement('canvas');
       c.width = Math.round(bmp.width * sc); c.height = Math.round(bmp.height * sc); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
       return await new Promise(r => c.toBlob(r, 'image/jpeg', q)); } catch { return blob; }
   },
-  async putBlob(id, blob) {
+  async putBlob(id, blob, team) {
     if (/^image\//.test(blob.type || 'image/')) { if (blob.size > 520000) blob = await C.shrink(blob, 1400, 0.72); if (blob.size > 650000) blob = await C.shrink(blob, 1100, 0.6); }
     const data = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
     if (data.length > 950000) throw new DF.ApiError('Photo is too large for the free cloud plan. Take it again a little further away.', 400);
-    send('blobs', id, { id, type: blob.type, data }); // kept on the phone now, uploaded when online
+    send('blobs', id, team ? { id, type: blob.type, data, team_uids: team, _t: 1 } : { id, type: blob.type, data }); // kept on the phone now, uploaded when online
   },
   async getBlob(id) {
     let d = null; try { d = await col('blobs').doc(String(id)).get(); } catch {}
     let data = d && d.exists ? d.data().data : null;
+    if (!data && C.tAccess !== undefined) { try { const t = await db.collection('tblobs').doc(String(id)).get(); if (t.exists) data = t.data().data; } catch {} } // team report photo
     if (!data) { const p = (await Pend.mine()).find(e => e.c === 'blobs' && e.id === String(id)); data = p && p.data.data; } // photo taken offline, not uploaded yet
     return data ? (await fetch(data)).blob() : null;
   },
-  delBlob(id) { return col('blobs').doc(String(id)).delete(); },
+  delBlob(id, team) { return (team ? db.collection('tblobs') : col('blobs')).doc(String(id)).delete().catch(() => {}); },
   // sequential report numbers shared by all phones (DF-PPM-2026-0001, 0002, …)
   async nextNo(base) {
     const ref = col('kv').doc('counter_' + base.replace(/[^A-Za-z0-9-]/g, ''));
@@ -293,26 +402,72 @@ const C = DF.Cloud = {
   },
   // save my changes on top of the latest copy (other technicians' work is kept)
   async mergeSave(id, base, mine, build) {
-    const ref = col('reports').doc(String(id));
+    const cur0 = mem.reports.get(id) || {}; const ref = db.doc(pathOf('reports', id, cur0));
+    const shared = !!(cur0.team || cur0._t); // a team report or a team checklist: other accounts write it too
     try {
       if (!navigator.onLine) throw new Error('offline');
       // own workspace (open website): only this account writes here – merge on the phone against the latest copy it has
       // (kept up to date live) and save through the safety copy. A server transaction could finish late on a weak signal
       // and overwrite newer work, so it is not used here.
-      if (OPEN) throw new Error('local merge');
+      if (OPEN && !shared) throw new Error('local merge');
       // weak signal on site: do not wait more than 8 seconds for the server – and a transaction that gave up never writes later
       let late = false;
       const next = await Promise.race([db.runTransaction(async t => {
         if (late) throw new Error('late');
-        const d = await t.get(ref); const cur = d.data(); if (late) throw new Error('late');
+        const d = await t.get(ref); const cur = d.exists ? { ...d.data(), _t: cur0._t, _own: cur0._own } : cur0; if (late) throw new Error('late');
+        if (shared && cur.status && cur.status !== 'draft' && cur0.status === 'draft') throw Object.assign(new Error('This report was already submitted by the lead'), { stop: true });
         const merged = base ? DFMerge.mergeReport({ header: cur.header, sections: cur.sections }, base, mine) : mine;
-        const nx = clean(build(cur, merged)); t.set(ref, nx); return nx;
+        const nx = clean(build(cur, merged)); t.set(ref, strip(nx)); return nx;
       }), new Promise((_, rej) => setTimeout(() => { late = true; rej(new Error('slow network')); }, 8000))]);
       return next;
     } catch (e) { // offline or weak signal: saved on the phone (safety copy) and sent when the internet is back
+      if (e && e.stop) throw new DF.ApiError(e.message, 409);
       const cur = mem.reports.get(id); const merged = base ? DFMerge.mergeReport({ header: cur.header, sections: cur.sections }, base, mine) : mine;
-      const next = clean(build(cur, merged)); send('reports', id, next); if (base) recent.set(id, { base, mine, build, at: Date.now(), n: 0 }); return next;
+      const next = clean(build(cur, merged));
+      // a report written by several accounts: never send the whole copy blindly – merge on the server copy when the internet is back
+      if (shared && base) { const added = (next.changes || []).slice((cur.changes || []).length); mem.reports.set(id, next); await C.queueShared(id, next, base, mine, added); return next; }
+      send('reports', id, next); if (base) recent.set(id, { base, mine, build, at: Date.now(), n: 0 }); return next;
     }
+  },
+  // ---- shared reports (team report, team checklist) saved with no internet: kept on the phone, merged into the server copy later
+  async queueShared(id, next, base, mine, added) {
+    // several saves with no internet: keep the base of the first one, so the server receives all of them together
+    const prev = (await Pend.mine()).find(e => e.c === 'reports' && e.id === String(id) && e.data && e.data._merge);
+    const b = prev ? prev.data._merge.base : base; const who = { ...((prev && prev.data._merge.who) || {}), ...(next._whoNew || {}) };
+    const log = [...((prev && prev.data._merge.log) || []), ...(added || [])].slice(-400); // checklist history lines made meanwhile – sent too
+    const nx = { ...next }; delete nx._whoNew;
+    await Pend.add('reports', id, { ...nx, _merge: { base: b, mine, who, log } }, pathOf('reports', id, next));
+    if (navigator.onLine) C.flushShared();
+  },
+  async flushShared() {
+    if (C._fs || !navigator.onLine) return; C._fs = true;
+    try {
+      for (const e of await Pend.mine()) {
+        if (!e.data || !e.data._merge || !e.p) continue; const { base, mine, who, log } = e.data._merge; const ref = db.doc(e.p);
+        try {
+          let late = false;
+          const nx = await Promise.race([db.runTransaction(async t => {
+            const d = await t.get(ref); if (late) throw new Error('late'); if (!d.exists) return null; const cur = d.data();
+            if (cur.status && cur.status !== 'draft') return { ...cur, _stop: 1 }; // submitted meanwhile: my late change cannot be added any more
+            const mg = DFMerge.mergeReport({ header: cur.header, sections: cur.sections }, base, mine);
+            const a = DF.Local && DF.Local.analyse ? DF.Local.analyse(mg.sections) : { defects: cur.defects, count: cur.items_count, cats: cur.categories };
+            const out = clean({ ...cur, header: mg.header, sections: mg.sections, defects: a.defects, defects_count: (a.defects || []).length, items_count: a.count, categories: a.cats, version: (cur.version || 0) + 1, updated_by_name: C.me().name, updated_at: nowSql(), who: { ...(cur.who || {}), ...(who || {}) }, ...(log && log.length ? { changes: [...(cur.changes || []), ...log].slice(-400) } : {}) });
+            t.set(ref, out); return out; }), new Promise((_, rej) => setTimeout(() => { late = true; rej(new Error('slow')); }, 15000))]);
+          await Pend.done(e.c, e.id, e.at);
+          if (nx && nx._stop && DF.toast) DF.toast('A change could not be added: the lead had already submitted the report.', 'warn', 8000);
+          if (nx && !nx._stop) { const old = mem.reports.get(idOf(e.id)) || {}; mem.reports.set(idOf(e.id), { ...nx, _t: old._t, _own: old._own }); if (DF.onCloudChange) DF.onCloudChange('reports'); }
+        } catch (x) { console.warn('flushShared', x); if (/permission/i.test(String(x && (x.code || x.message)))) await Pend.done(e.c, e.id, e.at); }
+      }
+    } finally { C._fs = false; }
+  },
+  // change a few fields of a report on the server copy (team report: "finished my part", members, parts)
+  async patchReport(id, fn) {
+    const cur0 = mem.reports.get(id) || {}; const ref = db.doc(pathOf('reports', id, cur0));
+    if (!navigator.onLine) throw new DF.ApiError('This needs internet – connect and try again. Your work is saved on this phone.', 0);
+    let late = false;
+    const nx = await Promise.race([db.runTransaction(async t => { const d = await t.get(ref); if (late) throw new Error('late'); if (!d.exists) throw new DF.ApiError('Report not found', 404); const n = clean(fn(d.data())); t.set(ref, strip(n)); return n; }),
+      new Promise((_, rej) => setTimeout(() => { late = true; rej(new DF.ApiError('The internet is too slow – try again in a moment.', 0)); }, 15000))]);
+    mem.reports.set(id, { ...nx, _t: cur0._t, _own: cur0._own }); return nx;
   },
   async history(reportId) { const s = await col('history').where('report_id', '==', reportId).get(); return s.docs.map(d => d.data()); },
   async historyDoc(id) { const d = await col('history').doc(String(id)).get(); return d.data(); },

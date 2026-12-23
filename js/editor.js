@@ -61,16 +61,26 @@ function markDirty() {
 const autoSaveDevice = DF.debounce(() => { if (Ed.dirty && Ed.rep && Ed.rep.id && $('#edbar') && !Ed.saving) save({ silent: true, auto: true }); }, window.DF_LOCAL && !window.DF_CLOUD ? 1500 : 2500);
 const plain = v => JSON.parse(JSON.stringify(v, (k, x) => (k[0] === '_' ? undefined : x))); // drop UI-only fields
 const snap = r => plain({ header: r.header, sections: r.sections });
+// the phone's safety copy of a report being typed, and putting it back after the app was closed (crash, battery, swiped away)
+DF.Draft = {
+  write(rep, base) { try { localStorage.setItem('dfs_draft:' + rep.id, JSON.stringify({ at: Date.now(), base, rep: { ...rep, attachments: undefined, history: undefined } })); } catch {} },
+  read: id => { try { return JSON.parse(localStorage.getItem('dfs_draft:' + id) || 'null'); } catch { return null; } },
+  restore(server, local) { // → { header, sections } to show, or null when there is nothing of mine to put back
+    if (!local || !local.base || !local.rep || !(server.can && server.can.edit)) return null;
+    const mine = snap(local.rep); if (DFMerge.same(mine, local.base)) return null; // nothing typed since that save
+    const srv = snap(server); const merged = plain(DFMerge.mergeReport(srv, local.base, mine));
+    return DFMerge.same(merged, srv) ? null : merged; } // already on the server
+};
 // the phone's own copy of what is being typed: written at once when typing starts, then at most every quarter second
 let lastLocal = 0;
 const writeLocal = () => { const r = Ed.rep; if (!r) return; lastLocal = Date.now();
-  try { localStorage.setItem('dfs_draft:' + (r.id || r.localId), JSON.stringify({ at: Date.now(), rep: { ...r, attachments: undefined, history: undefined } })); } catch {} };
+  try { localStorage.setItem('dfs_draft:' + (r.id || r.localId), JSON.stringify({ at: Date.now(), base: r.id ? Ed.base : undefined, rep: { ...r, attachments: undefined, history: undefined } })); } catch {} };
 const autosaveLocalLater = DF.debounce(writeLocal, 250);
 const autosaveLocal = () => { if (Date.now() - lastLocal > 1000) writeLocal(); autosaveLocalLater(); };
 // the phone hides or closes the app (home button, a call, swiped away, battery): save at once, do not wait for the timers
 function flushNow() {
   const r = Ed.rep; if (!Ed.dirty || !r) return;
-  try { localStorage.setItem('dfs_draft:' + (r.id || r.localId), JSON.stringify({ at: Date.now(), rep: { ...r, attachments: undefined, history: undefined } })); } catch {}
+  try { localStorage.setItem('dfs_draft:' + (r.id || r.localId), JSON.stringify({ at: Date.now(), base: r.id ? Ed.base : undefined, rep: { ...r, attachments: undefined, history: undefined } })); } catch {}
   if (r.id && $('#edbar') && !Ed.saving) save({ silent: true, auto: true });
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushNow(); });
@@ -138,8 +148,9 @@ DF.route('/new/:type', async ({ type, params }) => {
       if (open && open !== 'new') return DF.go('/report/' + open.id);
       const { site_id, title, prefill, use_checklist, ...header } = fd; header.signatures = {};
       const st = S.sites.find(x => x.id === +site_id);
+      const how = ppm && DF.Team ? await DF.Team.askMode() : 'alone'; if (!how) return; const team = how === 'team' ? { team: { mode: 'none', members: [] } } : {}; const tq = how === 'team' ? '?team=setup' : '';
       if (ppm && use_checklist && st && st.checklist_id) { // made from the site checklist
-        const saved = await api('POST', `/api/sites/${site_id}/checklist/start`, { type, header }); toast(`Report ${saved.report_no} created`); return DF.go('/report/' + saved.id); }
+        const saved = await api('POST', `/api/sites/${site_id}/checklist/start`, { type, header, ...team }); toast(`Report ${saved.report_no} created`); return DF.go('/report/' + saved.id + tq); }
       let sections = [];
       if (ppm) {
         const keys = $$('#tplChips .chip.on').map(c => c.dataset.k);
@@ -160,7 +171,7 @@ DF.route('/new/:type', async ({ type, params }) => {
         }
       } else if (formTpl && !DF.SIMPLE_TYPES.includes(type)) sections = [newSection(formTpl)]; // Emergency / Installation / Repair: simple one-page report, no long form
       const rep = { type, site_id: +site_id, title: title || null, header, sections, status: 'draft', version: 1, attachments: [], can: { edit: true, share: can('reports.share'), approve: can('reports.approve'), delete: can('reports.delete') } };
-      try { const saved = await api('POST', '/api/reports', { type, site_id: +site_id, title: rep.title, header, sections }); Object.assign(rep, saved, { attachments: [], can: rep.can }); toast(`Report ${saved.report_no} created`); DF.go('/report/' + saved.id); }
+      try { const saved = await api('POST', '/api/reports', { type, site_id: +site_id, title: rep.title, header, sections, ...team }); Object.assign(rep, saved, { attachments: [], can: rep.can }); toast(`Report ${saved.report_no} created`); DF.go('/report/' + saved.id + tq); }
       catch (err) {
         if (err.status !== 0) throw err;
         rep.localId = 'local-' + uid(); rep.report_no = 'Pending sync';
@@ -177,9 +188,11 @@ DF.route('/report/:id', async ({ id, params }) => {
   let rep;
   if (id.startsWith('local-')) { const d = JSON.parse(localStorage.getItem('dfs_draft:' + id) || 'null'); if (!d) { toast('This offline report was already synced', 'warn'); return DF.go('/reports/all'); } rep = d.rep; }
   else {
-    rep = await api('GET', '/api/reports/' + id); rep._serverSnap = snap(rep);
+    rep = await api('GET', '/api/reports/' + id + '?light=1'); rep._serverSnap = snap(rep);
     const local = JSON.parse(localStorage.getItem('dfs_draft:' + id) || 'null');
-    if (local && local.rep.version === rep.version && JSON.stringify(snap(local.rep)) !== JSON.stringify(rep._serverSnap) && rep.can.edit) { // header too (names, signatures, the simple reports' Services rendered)
+    const back = DF.Draft.restore(rep, local); // 3.14: work typed before the app closed is put back by itself, merged with the team's saves
+    if (back) { rep.header = back.header; rep.sections = back.sections; setTimeout(() => { markDirty(); autoSaveDevice(); }, 50); toast('Your work from before the app closed was put back · تم استرجاع عملك قبل إغلاق التطبيق', 'ok', 6000); }
+    else if (local && !local.base && local.rep.version === rep.version && JSON.stringify(snap(local.rep)) !== JSON.stringify(rep._serverSnap) && rep.can.edit) { // header too (names, signatures, the simple reports' Services rendered)
       if (await confirmDlg('This device has <b>unsaved changes</b> for this report from an earlier session. Restore them?', { ok: 'Restore my changes', title: 'Unsaved changes found' })) { rep.header = local.rep.header; rep.sections = local.rep.sections; setTimeout(markDirty, 50); }
       else localStorage.removeItem('dfs_draft:' + id);
     }
@@ -192,10 +205,11 @@ DF.route('/report/:id', async ({ id, params }) => {
   DF.setLeaveGuard(async () => { if (Ed.dirty && Ed.rep.id) { await save({ silent: true }); if (!Ed.dirty) return true; } return !Ed.dirty || await confirmDlg('You have unsaved changes. Leave without saving? (A copy is kept on this device.)', { ok: 'Leave', danger: true }); });
   renderEditor();
   if (params && params.get('gen') === '1') setTimeout(() => { const b = document.getElementById('subBtn'); if (b) b.click(); }, 400); // 'Generate' pressed on the preview page
-  // cabinets imported earlier without a number get one now (FHC-01, FHC-02… after the highest number already used)
-  if (Ed.rep.status !== 'approved') { let added = 0;
-    for (const sec of Ed.rep.sections || []) if (sec.template === 'hose_reel' && sec.mode === 'table') for (const r of sec.rows || []) if (!String(r.ref || '').trim()) { r.ref = nextRef(sec); added++; }
-    if (added) { markDirty(); renderSections(); toast(`${added} cabinet number${added > 1 ? 's' : ''} added (FHC-…). You can change them.`, 'ok', 5000); } }
+  if (params && params.get('team') === 'setup' && DF.Team) { history.replaceState(null, '', '#/report/' + rep.id); setTimeout(() => DF.Team.setup(Ed.rep), 300); }
+  // 3.14: every equipment item has its own number – empty numbers are filled (EXT-001, CA-001, FHC-001, EL-001…), existing ones kept
+  if (Ed.rep.status === 'draft' && (Ed.rep.type === 'checklist' || Ed.rep.type === 'ppm') && Ed.rep.can && Ed.rep.can.edit && DF.Num) {
+    const res = DF.Num.fill(Ed.rep.sections, Ed.rep.header, { addCol: Ed.rep.type === 'checklist' });
+    if (res.filled || res.tidied) { markDirty(); renderSections(); toast(res.filled ? `${res.filled} equipment number(s) filled in (EXT-…, CA-…, FHC-…, EL-…). You can change them.` : `${res.tidied} number(s) written in the same style (e.g. FHC-001)`, 'ok', 5000); } }
 }, { nav: 'ppm' });
 
 function renderEditor() {
@@ -205,10 +219,12 @@ function renderEditor() {
       ${r.id ? `<div class="small muted" style="text-align:center;padding:10px">Created ${fmtDate(r.created_at, true)} by ${esc(r.created_by_name || '')}</div>` : ''}`;
     renderBar(); renderSimple(); renderPhotos(); $('#photoCard .ttl').textContent = 'Photos (optional)'; return;
   }
-  $('#page').innerHTML = `<div class="ed-bar" id="edbar"></div>${DF.reviewBanner ? DF.reviewBanner(r) : ''}
+  const miss = DF.Num && (CL || r.type === 'ppm') ? DF.Num.missing(r.sections) : 0;
+  $('#page').innerHTML = `<div class="ed-bar" id="edbar"></div>${DF.reviewBanner ? DF.reviewBanner(r) : ''}<div class="card sec-card hidden" id="teamCard"></div>
+    ${CL && DF.Team ? DF.Team.banner() : ''}${CL && miss ? `<div class="alert warn" style="margin-bottom:12px">${ic('warn')}<div class="grow"><b>${miss} item(s) have no number</b><div class="small">Tap “Fill missing numbers” – existing numbers are not changed.</div></div><button class="btn sm" id="fillNo">${ic('check')} Fill missing numbers</button></div>` : ''}
     ${CL ? `<div class="alert info cl-note">${ic('tpl')}<div><b>Site checklist – ${esc(r.site_name || '')}</b><div class="small">This is the site's equipment list only – no results are entered here. Add, change or remove equipment here. To inspect, tap “Start this month's report” and tick OK / not OK in the report.</div><div class="xs" style="margin-top:6px"><span>Made by</span> <b class="no-tr">${esc(r.header.made_by || r.created_by_name || '')}</b>${r.header.made_by ? ` · <span>received by</span> <b class="no-tr">${esc(r.created_by_name || '')}</b>` : ''}${r.updated_by_name && r.updated_by_name !== r.created_by_name ? ` · <span>last change by</span> <b class="no-tr">${esc(r.updated_by_name)}</b>` : ''}${!window.DF_LOCAL || window.DF_CLOUD ? ' · <span>shared with your whole team</span>' : ''}</div>
       <div class="row" style="margin-top:10px"><button class="btn primary lg" id="startBtn2">${ic('copy')} <span>Start this month's report</span></button><button class="btn lg" id="shareCl">${ic('share')} <span>Share checklist</span></button><button class="btn lg" id="impBtn2">${ic('upload')} <span>Import old report (PDF)</span></button></div></div></div>` : ''}
-    <div class="card sec-card" id="genCard"></div>
+    ${!CL && DF.Simple ? DF.Simple.editorButton(r) : ''}<div class="card sec-card" id="genCard"></div>
     ${!CL && r.sections.length ? `<div class="card allok-card"><div class="card-b row" style="gap:10px;align-items:center"><button class="btn ok lg" id="allOkAll">${ic('check')} <span>Mark everything OK</span></button><div class="small muted grow" style="min-width:180px">Sets every empty box in all sections to ✓ OK / Yes. Then change only the items with a problem.</div></div></div>` : ''}
     <div id="sections"></div>
     <div class="card" style="border-style:dashed;margin-bottom:16px"><div class="card-b row" style="justify-content:center"><button class="btn navy" id="addSec">${ic('plus')} Add inspection section</button>${(r.type === 'ppm' || CL) && r.sections.some(x => x.mode === 'table' && x.template !== 'fire_pumps' && DF.liveCols(x).some(c => c.type === 'code')) ? `<button class="btn" id="scanAny">${ic('qr')} Scan any equipment</button>` : ''}</div></div>
@@ -216,6 +232,8 @@ function renderEditor() {
     <div class="card sec-card ${CL ? 'hidden' : ''}" id="sigCard"></div>
     ${r.id ? `<div class="small muted" style="text-align:center;padding:10px">Created ${fmtDate(r.created_at, true)} by ${esc(r.created_by_name || '')} · Last updated ${fmtDate(r.updated_at, true)}${r.updated_by_name ? ' by ' + esc(r.updated_by_name) : ''} · Version ${r.version}</div>` : ''}`;
   renderBar(); renderGeneral(); renderSections(); renderPhotos(); renderSigs();
+  if (DF.Team) DF.Team.card();
+  if ($('#fillNo')) $('#fillNo').onclick = () => numberTools();
   $('#addSec').onclick = addSectionDialog;
   if ($('#allOkAll')) $('#allOkAll').onclick = markEverythingOk;
   if ($('#startBtn2')) $('#startBtn2').onclick = async () => { if (await ensureSaved()) DF.startFromChecklist(r.site_id); };
@@ -283,7 +301,7 @@ function renderBar() {
     <span id="editors" class="badge active hidden" title="Also working on this report"></span>
     <button class="btn ${Ed.dirty ? 'primary' : ''}" id="saveBtn">${ic('save')}<span class="hide-m">Save</span></button>
     <button class="btn" id="pvBtn" title="Preview">${ic('eye')}<span class="hide-m">Preview</span></button>
-    ${r.status === 'draft' || (r.type !== 'ppm' && r.correcting) ? (r.type === 'ppm' ? `<button class="btn navy" id="subBtn">${ic('send')}<span class="hide-m">Submit</span></button>` : `<button class="btn ok" id="subBtn">${ic('check')}<span class="hide-m">Generate report</span></button>`) : ''}
+    ${r._own ? '' : r.status === 'draft' || (r.type !== 'ppm' && r.correcting) ? (r.type === 'ppm' ? `<button class="btn navy" id="subBtn">${ic('send')}<span class="hide-m">Submit</span></button>` : `<button class="btn ok" id="subBtn">${ic('check')}<span class="hide-m">Generate report</span></button>`) : ''}
     ${r.status === 'submitted' && r.can.approve && r.type === 'ppm' ? `<button class="btn ok" id="apBtn">${ic('check')}<span class="hide-m">Approve</span></button>` : ''}
     <button class="btn icon" id="moreBtn" title="More actions">${ic('more')}</button>`;
   $('#saveBtn').onclick = () => save();
@@ -356,6 +374,7 @@ async function submitDlg(r) {
         ${li(true, T.ph(photos), (Ed.pendingPhotos || []).length ? T.phPend(Ed.pendingPhotos.length) : '')}
         ${r.type !== 'ppm' ? li(!!((((r.header || {}).service || {}).client || {}).img), (((r.header || {}).service || {}).client || {}).img ? T.sigOk : T.sigNo) : ''}
         ${li(!defs, T.def(defs))}
+        ${r.team ? (() => { const notDone = (r.team.members || []).filter(x => !(r.team.done || {})[x.uid]); return li(!notDone.length, notDone.length ? (ar ? `لم ينهِ جزءه بعد: ${notDone.map(x => esc(x.name)).join('، ')}` : `Not finished yet: ${notDone.map(x => esc(x.name)).join(', ')}`) : (ar ? 'أنهى كل الفريق أجزاءهم' : 'Every team member finished his part')); })() : ''}
         ${pend ? `<div class="sd-block" id="sdWait">${T.wait}</div>` : ''}
         <label class="sd-tick"><input type="checkbox" id="sdTick" ${m._tick ? 'checked' : ''} ${pend ? 'disabled' : ''}> <b>${T.tick}</b></label>`;
       const go = $('#sdGo', m.el); const tick = $('#sdTick', m.el);
@@ -387,14 +406,19 @@ function moreMenu() {
       <button class="btn block" style="justify-content:flex-start" data-c="share">${ic('share')} Share checklist (PDF – WhatsApp, email…)</button>
       <button class="btn block" style="justify-content:flex-start" data-c="import">${ic('upload')} Import old report (PDF)</button>
       <button class="btn block" style="justify-content:flex-start" data-c="reload">${ic('download')} Replace with the equipment of the latest report</button>
+      <button class="btn block" style="justify-content:flex-start" data-c="changes">${ic('log')} Change history (who changed what)</button>
+      <button class="btn block" style="justify-content:flex-start" data-c="numbers">${ic('qr')} Fill missing numbers / fix duplicates</button>
       <button class="btn block" style="justify-content:flex-start" data-c="history">${ic('hist')} Checklist history (restore an older version)</button>
       ${r.can.delete ? `<button class="btn block danger" style="justify-content:flex-start" data-c="delete">${ic('trash')} Delete checklist</button>` : ''}</div>`, foot: false });
     $$('[data-c]', m.el).forEach(b => b.onclick = async () => { m.close(); const a = b.dataset.c;
+      if (a === 'changes') { if (DF.Team) DF.Team.historyDialog(Ed.rep); return; }
       if (!(await ensureSaved())) return;
       if (a === 'start') DF.startFromChecklist(r.site_id);
       if (a === 'import') DF.importOldReport(r.site_id, { hasChecklist: true });
       if (a === 'share') DF.shareChecklist(r.id);
       if (a === 'history') DF.Render.historyDialog(r.id);
+      if (a === 'changes' && DF.Team) DF.Team.historyDialog(Ed.rep);
+      if (a === 'numbers') numberTools();
       if (a === 'reload' && await confirmDlg('Replace this checklist with the equipment list of the latest PPM report for this site?', { ok: 'Replace' })) {
         try { await api('POST', `/api/sites/${r.site_id}/checklist`, {}); toast('Checklist updated'); Ed.dirty = false; DF.render(); } catch (e) { toast(e.message, 'err'); } }
       if (a === 'delete' && await confirmDlg('Delete the checklist of this site? Reports already made are not affected.', { danger: true, ok: 'Delete' })) {
@@ -442,7 +466,7 @@ async function startNext() {
 async function save({ silent, auto } = {}) {
   const r = Ed.rep; const btn = $('#saveBtn'); if (btn) btn.disabled = true; Ed.saving = true;
   const sent = snap(r);
-  const payload = { type: r.type, site_id: r.site_id, title: r.title, header: sent.header, sections: sent.sections, base_version: r.version, base: r.id ? Ed.base : undefined, quiet: !!auto };
+  const payload = { type: r.type, site_id: r.site_id, title: r.title, header: plain(sent.header), sections: plain(sent.sections), base_version: r.version, base: r.id && Ed.base ? plain(Ed.base) : undefined, quiet: !!auto }; // header/sections: separate copies – the save may add numbers to them
   try {
     let rep;
     if (r.id) rep = await api('PUT', '/api/reports/' + r.id, payload);
@@ -467,7 +491,7 @@ function applyServer(rep, sent) {
   const othersChanged = !DFMerge.same(server, sent);
   const busy = document.querySelector('.modal-bg') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.closest('#page'));
   if (!othersChanged) { Ed.base = server; Ed.dirty = typedMeanwhile; if (typedMeanwhile) autoSaveDevice(); return; }
-  if (busy) { Ed.base = sent; Ed.dirty = true; Ed.refreshPending = true; return; } // show others' work after the dialog / typing ends
+  if (busy) { Ed.base = sent; Ed.dirty = typedMeanwhile; Ed.refreshPending = true; if (typedMeanwhile) autoSaveDevice(); return; } // everything sent is saved; the server's additions are shown after the dialog / typing ends
   // a separate copy: the editor's rows must never be the same objects as the saved base, or later taps would change both and be lost
   const merged = plain(typedMeanwhile ? DFMerge.mergeReport(server, sent, now) : server);
   const collapsed = new Set(r.sections.filter(x => x._collapsed).map(x => x.key));
@@ -489,7 +513,7 @@ function startSync() {
     if (h.version > r.version || Ed.refreshPending) {
       if (Ed.dirty) { save({ silent: true, auto: true }); return; }
       if (document.querySelector('.modal-bg') || (document.activeElement && document.activeElement.closest('#page') && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) { Ed.refreshPending = true; return; }
-      try { const rep = await api('GET', '/api/reports/' + r.id); if (Ed.dirty || Ed.saving) return; Object.assign(r, { version: rep.version, status: rep.status, updated_at: rep.updated_at, updated_by_name: rep.updated_by_name }); applyServer(rep, snap(r)); if (h.updated_by_name) toast(`${h.updated_by_name}: ${window.DF_TR ? window.DF_TR('updated the report') : 'updated the report'}`); renderBar(); } catch {}
+      try { const rep = await api('GET', '/api/reports/' + r.id + '?light=1'); if (Ed.dirty || Ed.saving) return; Object.assign(r, { version: rep.version, status: rep.status, updated_at: rep.updated_at, updated_by_name: rep.updated_by_name }); applyServer(rep, snap(r)); if (h.updated_by_name && h.updated_by_name !== (DF.state.me || {}).name) toast(`${h.updated_by_name}: ${window.DF_TR ? window.DF_TR('updated the report') : 'updated the report'}`); renderBar(); } catch {}
     }
   };
   syncTimer = setInterval(tick, window.DF_CLOUD ? 4000 : 6000); setTimeout(tick, 800);
@@ -538,7 +562,13 @@ function addSectionDialog() {
     setTimeout(() => document.getElementById('sec-' + s.key).scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   });
 }
-function renderSections() { $('#sections').innerHTML = ''; Ed.rep.sections.forEach((s, i) => $('#sections').appendChild(sectionCard(s, i))); renderBar(); }
+function renderSections() { $('#sections').innerHTML = ''; Ed.rep.sections.forEach((s, i) => $('#sections').appendChild(sectionCard(s, i))); renderBar(); if (DF.Team) DF.Team.applyAll(); }
+// 3.14: fill missing numbers / fix duplicates
+function numberTools() {
+  const r = Ed.rep; const res = DF.Num.fill(r.sections, r.header, { addCol: r.type === 'checklist' }); const d = DF.Num.fixDuplicates(r.sections, r.header);
+  markDirty(); renderEditor(); toast(res.filled || d || res.tidied ? `${res.filled} number(s) filled${d ? `, ${d} duplicate(s) renumbered` : ''}${res.tidied ? `, ${res.tidied} tidied` : ''}` : 'Every item already has its own number', 'ok', 5000);
+}
+Ed.numberTools = numberTools;
 
 function sectionCard(sec, idx) {
   const el = document.createElement('div'); el.className = 'card sec-card'; el.id = 'sec-' + sec.key;
@@ -654,6 +684,7 @@ function renderTable(sec, body) {
   body.innerHTML = `<div class="sec-tools">
       ${canScan ? `<button class="btn sm navy" data-t="scan">${ic('qr')} Scan</button>` : ''}<button class="btn sm ${canScan ? '' : 'navy'}" data-t="add">${ic('plus')} ${esc(sec.def.addLabel || 'Add equipment')}</button>
       ${canScan ? `<button class="btn sm" data-t="load" title="Add all equipment registered at this site">${ic('download')} Load site equipment</button>` : ''}
+      ${sec.template !== 'fire_pumps' ? `<button class="btn sm" data-t="many">${ic('plus')} Add many</button>` : ''}
       ${CL ? '' : `<button class="btn sm ok" data-t="allok">${ic('check')} Mark all OK</button>`}
       <div class="search grow" style="min-width:140px">${ic('search')}<input class="inp" data-t="filter" placeholder="Filter ${sec.rows.length} items…" style="min-height:32px;padding-top:5px;padding-bottom:5px"></div></div>
     ${datalists(sec)}<div class="tap-hint ${CL ? 'hidden' : ''}"><span class="cb OK">✓</span> <span>Good</span> <span class="cb NO">✗</span> <span>Problem</span> <span class="cb NA">—</span> <span>Not applicable</span> <span class="muted">· Tap a box to change it</span></div><div class="rows"></div>
@@ -674,6 +705,7 @@ function renderTable(sec, body) {
         ${main.map(c => `<td class="${c.type === 'check' ? '' : 'l'}" style="${c.wide ? 'min-width:190px' : c.type === 'check' ? '' : 'min-width:110px'}">${isNA(c, r) ? '<span class="muted">—</span>' : c.type === 'check' ? `<button class="cb ${ckCls(r[c.key])}" data-ck="${c.key}">${ckTxt(r[c.key])}</button>` : colInput(sec, c, r[c.key])}</td>`).join('')}
         <td style="white-space:nowrap"><button class="btn sm ghost" data-open title="Details & photos">${ic('cam')}<span class="pc">${photoCount(sec, r) || ''}</span></button><button class="btn sm ghost" data-del title="Remove">${ic('trash')}</button></td></tr>`).join('')}</tbody></table>`;
     }
+    if (DF.Team) DF.Team.decorate(sec, rowsEl);
   };
   draw();
   sec._redraw = draw;
@@ -685,7 +717,7 @@ function renderTable(sec, body) {
       if (resultCol && autoStatus(sec, row, cols)) { const se = ck.closest('[data-k]').querySelector(`[data-c="${resultCol.key}"]`); if (se) se.value = row[resultCol.key] || ''; }
       touch(row, ck); return; }
     if (e.target.closest('[data-open]')) { openRow(sec, rowOf(e.target)); return; }
-    if (e.target.closest('[data-del]')) { const row = rowOf(e.target); if (await confirmDlg(`Remove <b>${esc(row.code || 'this item')}</b> from this inspection? (The equipment stays registered.)`, { ok: 'Remove', danger: true })) { sec.rows.splice(sec.rows.indexOf(row), 1); markDirty(); draw(); refreshSectionHead(sec); } }
+    if (e.target.closest('[data-del]')) { const row = rowOf(e.target); if (await removeRow(sec, row)) { draw(); refreshSectionHead(sec); } }
   });
   const onInput = e => { const c = e.target.dataset.c; if (!c) return; const row = rowOf(e.target); row[c] = c === 'code' ? e.target.value.toUpperCase().trim() : e.target.value; if (resultCol && c === resultCol.key) row[c + '_m'] = !!row[c]; touch(row, e.target); };
   rowsEl.addEventListener('input', onInput); rowsEl.addEventListener('change', onInput);
@@ -697,12 +729,45 @@ function renderTable(sec, body) {
     if (t.dataset.t === 'add' && sec.template === 'fire_pumps') { const pt = await pickPumpType(); if (!pt) return; const row = blankRow(sec, { code: pumpNo(sec), pump_type: pt, name: pumpName(sec, pt) }); sec.rows.push(row); markDirty(); draw(); refreshSectionHead(sec); openRow(sec, row); return; }
     if (t.dataset.t === 'add') { const code = hasCode ? await nextCode(sec) : undefined; const last = sec.rows[sec.rows.length - 1]; const row = blankRow(sec, { ...(hasCode ? { code } : {}), ...(last && last.room ? { room: last.room } : {}) }); sec.rows.push(row); markDirty(); draw(); refreshSectionHead(sec); openRow(sec, row); }
     if (t.dataset.t === 'load') loadSiteEquipment(sec);
+    if (t.dataset.t === 'many') addMany(sec);
     if (t.dataset.t === 'allok') {
       // instant: every empty box becomes OK (✓) – boxes already marked ✗ or — are kept; then change only the problems
       sec.rows.forEach(r => { checks.forEach(c => { if (!r[c.key]) r[c.key] = isNA(c, r) ? 'N/A' : 'OK'; }); autoStatus(sec, r, cols); });
       markDirty(); draw(); refreshSectionHead(sec); toast(`${sec.rows.length} items marked OK – tap ✓ on any item with a problem to change it`, 'ok', 3500);
     }
   });
+}
+// 3.14: add many items in one go (e.g. 200 CO2 6 kg extinguishers, 20 per floor) – every row can be changed afterwards
+function addMany(sec) {
+  const cols = DF.liveCols(sec); const typeC = cols.find(c => c.key === 'type' || c.key === 'kind' || c.key === 'panel_type'); const capC = cols.find(c => c.key === 'capacity');
+  const hasFloor = cols.find(c => c.key === 'floor' || c.key === 'level'); const nc = DF.Num.col(sec) || DF.Num.ensureCol(sec);
+  const opt = c => c ? (c.type === 'select' && !c.allowCustom ? `<select class="inp" name="${c.key}"><option value=""></option>${(c.options || []).map(o => `<option>${esc(o)}</option>`).join('')}</select>` : `<input class="inp" name="${c.key}" list="am-${c.key}"><datalist id="am-${c.key}">${(c.options || []).map(o => `<option value="${esc(o)}">`).join('')}</datalist>`) : '';
+  const m = modal({ title: 'Add many items · إضافة عناصر متعددة', wide: true, body: `<form id="amF" class="stack"><div class="small muted">${esc(sec.title)}</div>
+    <div class="grid g3">${typeC ? `<div class="field"><label class="f">${esc(typeC.label)}</label>${opt(typeC)}</div>` : ''}${capC ? `<div class="field"><label class="f">${esc(capC.label)}</label>${opt(capC)}</div>` : ''}<div class="field"><label class="f">Quantity · العدد *</label><input class="inp" name="qty" type="number" min="1" max="2000" value="10" inputmode="numeric" required></div></div>
+    <div class="grid g3"><div class="field"><label class="f">Locations</label><select class="inp" name="spread"><option value="one">All in one location</option><option value="floors">Spread over floors</option><option value="bld">Spread over buildings</option><option value="both">Buildings and floors</option></select></div>
+      <div class="field am-fl"><label class="f">From floor</label><select class="inp" name="f1">${['B2', 'B1', 'G', ...Array.from({ length: 60 }, (_, i) => String(i + 1))].map(f => `<option ${f === 'G' ? 'selected' : ''}>${f}</option>`).join('')}</select></div>
+      <div class="field am-fl"><label class="f">To floor</label><select class="inp" name="f2">${['B2', 'B1', 'G', ...Array.from({ length: 60 }, (_, i) => String(i + 1))].map(f => `<option ${f === '5' ? 'selected' : ''}>${f}</option>`).join('')}</select></div></div>
+    <div class="field am-bl hidden"><label class="f">Buildings (one per line)</label><textarea class="inp" name="blds" rows="3" placeholder="Main Building
+Villa
+Attallah Building"></textarea></div>
+    <div class="grid g2"><div class="field"><label class="f">Location text (optional)</label><input class="inp" name="loc" placeholder="e.g. Corridor"></div><div class="field"><label class="f">Numbers</label><input class="inp" readonly id="amNo"></div></div>
+    <div id="amPv"></div></form>`, foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" id="amGo">${ic('plus')} <span id="amGoT">Add</span></button>` });
+  const f = $('#amF', m.el); const FL = ['B2', 'B1', 'G', ...Array.from({ length: 60 }, (_, i) => String(i + 1))];
+  const flName = x => x === 'G' ? 'Ground Floor' : /^B/.test(x) ? 'Basement ' + x.slice(1) : `Floor ${x}`;
+  const build = () => { const d = Object.fromEntries(new FormData(f)); const qty = Math.max(0, Math.min(2000, parseInt(d.qty, 10) || 0));
+    const fl = FL.slice(Math.min(FL.indexOf(d.f1), FL.indexOf(d.f2)), Math.max(FL.indexOf(d.f1), FL.indexOf(d.f2)) + 1); const bl = String(d.blds || '').split('\n').map(x => x.trim()).filter(Boolean);
+    const places = d.spread === 'floors' ? fl.map(flName) : d.spread === 'bld' ? (bl.length ? bl : ['']) : d.spread === 'both' ? (bl.length ? bl : ['']).flatMap(b => fl.map(x => [b, flName(x)].filter(Boolean).join(' – '))) : [''];
+    const per = Math.ceil(qty / places.length); const rows = [];
+    for (let i = 0; i < qty; i++) { const pl = places[Math.min(places.length - 1, Math.floor(i / per))]; const base = { location: [pl, d.loc].filter(Boolean).join(' – ') || undefined };
+      if (typeC && d[typeC.key]) base[typeC.key] = d[typeC.key]; if (capC && d.capacity) base.capacity = d.capacity; rows.push(blankRow(sec, base)); }
+    return { rows, per, places }; };
+  const draw = () => { const sp = f.spread.value; $$('.am-fl', f).forEach(x => x.classList.toggle('hidden', !['floors', 'both'].includes(sp))); $('.am-bl', f).classList.toggle('hidden', !['bld', 'both'].includes(sp));
+    const { rows, per, places } = build(); const tmp = { ...sec, rows: [...sec.rows.map(x => ({ ...x })), ...rows.map(x => ({ ...x }))] }; DF.Num.fill([tmp], { ...(Ed.rep.header || {}) }, { addCol: false });
+    const added = tmp.rows.slice(sec.rows.length); $('#amNo', m.el).value = added.length ? `${added[0][nc.key]} → ${added[added.length - 1][nc.key]}` : '';
+    $('#amGoT', m.el).textContent = `Add ${rows.length} item(s)`;
+    $('#amPv', m.el).innerHTML = rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>No.</th><th>Location</th><th>${esc(typeC ? typeC.short || typeC.label : '')}</th><th>${capC ? 'Capacity' : ''}</th></tr></thead><tbody>${added.slice(0, 4).map(r => `<tr><td class="no-tr"><b>${esc(r[nc.key])}</b></td><td class="no-tr">${esc(r.location || '')}</td><td>${esc(typeC ? r[typeC.key] || '' : '')}</td><td>${esc(r.capacity || '')}</td></tr>`).join('')}${added.length > 4 ? `<tr><td colspan="4" class="muted small">… ${added.length - 4} more${places.length > 1 ? ` · about ${per} per ${['bld'].includes(f.spread.value) ? 'building' : 'floor'}` : ''} – every row can be changed after adding</td></tr>` : ''}</tbody></table></div>` : ''; };
+  f.oninput = f.onchange = draw; draw();
+  $('#amGo', m.el).onclick = () => { const { rows } = build(); if (!rows.length) return toast('Enter how many items', 'warn'); sec.rows.push(...rows); DF.Num.fill(Ed.rep.sections, Ed.rep.header, { addCol: false }); m.close(); markDirty(); sec._redraw(); refreshSectionHead(sec); toast(`${rows.length} item(s) added – change any row if needed`, 'ok', 4000); };
 }
 async function nextCode(sec) {
   const prefix = sec.def.codePrefix || 'EQ';
@@ -757,7 +822,13 @@ function flashRow(row) { const el = document.querySelector(`[data-k="${row.k}"]`
 // a column that does not apply to this row (e.g. electrical supply for a jockey pump)
 const isNA = (c, row) => !!(c.naFor && (c.naFor.values || []).includes(row[c.naFor.key]));
 DF.isNA = isNA;
-function openRow(sec, row) {
+async function openRow(sec, row) {
+  if (DF.Team && Ed.rep.team) { const by = DF.Team.busyBy(Ed.rep, sec, row);
+    if (by && !(await confirmDlg(`<b>${esc(by)}</b> is checking this item now · <span class="no-tr" dir="rtl">${esc(by)} يفحص هذا العنصر الآن</span>`, { ok: 'Open anyway · عرض', title: 'Busy · مشغول' }))) return;
+    DF.Team.claim(Ed.rep, sec, row); }
+  return openRowNow(sec, row);
+}
+function openRowNow(sec, row) {
   const cols = DF.liveCols(sec); const hasCode = cols.some(c => c.type === 'code'); const canScan = hasCode && !!((DF.tpl(sec.template) || {}).definition || sec.def).equipmentCategory;
   const segFor = (c, v) => `<div class="seg big" data-seg="${c.key}">${['OK', 'NO', 'N/A'].map(o => `<button type="button" class="${v === o ? 'on ' + (o === 'OK' ? 'good' : o === 'NO' ? 'bad' : 'na') : ''}" data-v="${o}"><b class="sym">${o === 'OK' ? '✓' : o === 'NO' ? '✗' : '—'}</b> <span>${o}</span></button>`).join('')}</div>`;
   const idx = sec.rows.indexOf(row);
@@ -781,7 +852,7 @@ function openRow(sec, row) {
     $$('[data-seg]', m.body).forEach(seg => { const k = seg.dataset.seg; $$('button', seg).forEach(x => x.className = row[k] === x.dataset.v ? 'on ' + (x.dataset.v === 'OK' ? 'good' : x.dataset.v === 'NO' ? 'bad' : 'na') : ''); }); upd(); };
   const sc = $('[data-scan]', m.body); if (sc) sc.onclick = e => { e.preventDefault(); DF.Scanner.open(code => { row.code = code.toUpperCase(); $('[data-c=code]', m.body).value = row.code; upd(); }); };
   photoArea($('[data-photos]', m.body), { section_key: sec.key, row_key: row.k, equipment_code: () => row.code });
-  $('[data-del]', m.el).onclick = async () => { if (await confirmDlg('Remove this item from the inspection?', { danger: true, ok: 'Remove' })) { sec.rows.splice(sec.rows.indexOf(row), 1); markDirty(); m.close(); } };
+  $('[data-del]', m.el).onclick = async () => { if (await removeRow(sec, row)) m.close(); };
   if ($('[data-qr]', m.el)) $('[data-qr]', m.el).onclick = () => row.code ? DF.Render.qrLabels([{ code: row.code, location: row.location, type: row.type || row.kind, site: (S.sites.find(s => s.id === Ed.rep.site_id) || {}).name }]) : toast('Enter an equipment ID first', 'warn');
   const nx = $('[data-next]', m.el); if (nx) nx.onclick = () => { m.close(); openRow(sec, sec.rows[idx + 1]); };
   const pv = $('[data-prev]', m.el); if (pv) pv.onclick = () => { m.close(); openRow(sec, sec.rows[idx - 1]); };
@@ -789,6 +860,14 @@ function openRow(sec, row) {
   else if (ni) ni.onclick = async () => { m.close(); const r2 = blankRow(sec, { code: hasCode ? await nextCode(sec) : undefined, room: row.room || undefined, location: '', type: row.type, capacity: row.capacity }); sec.rows.push(r2); markDirty(); sec._redraw(); openRow(sec, r2); };
 }
 
+// removing equipment: in a report made from the site checklist it is also removed from the checklist (with a short reason)
+async function removeRow(sec, row) {
+  const r = Ed.rep; const fromCl = r.type === 'ppm' && r.header && r.header.from_checklist; const nc = DF.Num && DF.Num.col(sec); const label = esc((nc && row[nc.key]) || row.code || row.ref || 'this item');
+  if (fromCl) { const why = await promptDlg(`Remove ${label}`, { label: 'Why is it removed? (optional – kept in the site checklist history, e.g. “area demolished”, “moved to another site”)', ok: 'Remove from report and checklist' }); if (why === null) return false;
+    r.header.cl_removed = { ...(r.header.cl_removed || {}), [row.k]: { why: why.trim(), no: row.code || row.ref || '' } }; }
+  else if (!(await confirmDlg(`Remove <b>${label}</b> from this ${r.type === 'checklist' ? 'checklist' : 'inspection'}?`, { ok: 'Remove', danger: true }))) return false;
+  sec.rows.splice(sec.rows.indexOf(row), 1); markDirty(); return true;
+}
 // ---- checklist mode
 function renderChecklist(sec, body) {
   const d = sec.def; const opts = d.options || ['Yes', 'No', 'N/A']; const good = d.goodOptions || ['Yes', 'N/A'];
@@ -1013,13 +1092,15 @@ function sectionsFromImport(res, chosen) {
     if (g.native) { // PDF made by this app: rows already use the app's own fields
       if (g.title) sec.title = g.title;
       if (tpl.mode === 'checklist') { sec.fields = { ...(g.fields || {}) }; if (g.unit && !sec.fields.area && sec.def.fields && sec.def.fields.some(f => f.key === 'area')) sec.fields.area = g.unit; else if (g.unit && !sec.fields.panel_location && sec.def.fields && sec.def.fields.some(f => f.key === 'panel_location')) sec.fields.panel_location = g.unit; }
-      if (tpl.mode === 'table') { const keep = (tpl.definition.columns || []).filter(isIdent).map(c => c.key); sec.rows = (g.rows || []).map(r => blankRow(sec, Object.fromEntries(Object.entries(r).filter(([k]) => keep.includes(k))))); }
+      if (tpl.mode === 'table') { const keep = (tpl.definition.columns || []).filter(isIdent).map(c => c.key);
+        if (DF.Num && !DF.Num.col(sec) && (g.rows || []).some(r => r.code)) { DF.Num.ensureCol(sec); keep.push('code'); } // the old list had an ID column: keep its numbers
+        sec.rows = (g.rows || []).map(r => blankRow(sec, Object.fromEntries(Object.entries(r).filter(([k]) => keep.includes(k))))); }
       out.push(sec); continue;
     }
     if (tpl.mode === 'checklist') { if (g.unit && sec.def.fields && sec.def.fields.some(f => f.key === 'area')) sec.fields.area = g.unit; else if (g.unit && sec.def.fields && sec.def.fields.some(f => f.key === 'panel_location')) sec.fields.panel_location = g.unit; out.push(sec); continue; }
     let cab = 0; // old reports without cabinet numbers (only "number of FHR/landing valves" per area): number them FHC-01, FHC-02…
     sec.rows = g.rows.map(r => {
-      if (key === 'fire_extinguisher') return blankRow(sec, { location: [r.level, r.location].filter(Boolean).join(' – ') || r.location, type: extType(r.type) || undefined, capacity: capTxt(r.capacity) || undefined });
+      if (key === 'fire_extinguisher') return blankRow(sec, { location: [r.level, r.location].filter(Boolean).join(' – ') || r.location, type: extType(r.type) || undefined, capacity: capTxt(r.capacity) || undefined, ...(r.ref && DF.Num ? { [(DF.Num.col(sec) || DF.Num.ensureCol(sec)).key]: r.ref } : {}) });
       if (key === 'clean_agent_ext') return blankRow(sec, { location: [r.location, r.level].filter(Boolean).join(' – ') || r.location, capacity: capTxt(r.capacity) || undefined });
       if (key === 'hose_reel') { cab++; const q = parseInt(r.qty, 10); const loc = [r.level, r.location].filter(Boolean).join(' – ') || r.location || '';
         return blankRow(sec, { ref: (r.ref || '').trim() || 'FHC-' + String(cab).padStart(2, '0'), location: q > 1 ? `${loc} (${q} Nos.)` : loc }); }
@@ -1031,6 +1112,48 @@ function sectionsFromImport(res, chosen) {
   }
   return out.sort((x, y) => ((DF.tpl(x.template) || {}).sort || 0) - ((DF.tpl(y.template) || {}).sort || 0)); // same order as the app's reports
 }
+// ---- 3.14: several files for one site → one equipment list. The same item is joined once (by its number, or by type + location +
+// capacity when the old file has no number); where two files disagree the newest file is chosen and the person can change it.
+const impNorm = v => String(v || '').toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, ' ').trim();
+const impNo = (g, r) => DF.Num.key(r.ref || (g.native ? r.code : '') || '');
+function mergeImports(each) {
+  const ok = each.filter(x => x.res && x.res.groups && x.res.groups.length);
+  const order = [...ok].sort((a, b) => (a.file.lastModified || 0) - (b.file.lastModified || 0)); // oldest first: newer files win
+  const out = { multi: true, groups: [], skipped: [], notes: [], files: each.map(x => ({ name: x.file.name, items: (x.res.groups || []).reduce((a, g) => a + (g.rows || []).length, 0), systems: (x.res.groups || []).length, error: x.res.error || (!(x.res.groups || []).length ? 'no inspection tables found' : '') })), joined: 0, conflicts: [] };
+  const first = ok[0] ? ok[0].res : {}; ['project', 'client', 'address', 'location', 'engineer', 'tech1', 'tech2', 'madeBy'].forEach(k => { out[k] = (ok.find(x => x.res[k]) || { res: {} }).res[k]; });
+  out.exact = ok.every(x => x.res.exact); out.app = ok.some(x => x.res.app); out.summary = ok.some(x => x.res.summary);
+  const G = new Map();
+  for (const { file, res } of order) for (const g of res.groups) {
+    const gk = g.key + '|' + impNorm(g.unit); let tg = G.get(gk);
+    if (!tg) { tg = { ...g, rows: [], pages: [], _by: new Map() }; G.set(gk, tg); out.groups.push(tg); }
+    tg.native = tg.native && g.native; if (g.fields) tg.fields = { ...(tg.fields || {}), ...g.fields };
+    tg.pages = [...tg.pages, ...(g.pages || []).map(p => `${file.name.slice(0, 18)} p${p}`)];
+    const occ = new Map(); // the n-th look-alike in this file joins the n-th one from earlier files – never two items of the same file
+    for (const r of g.rows || []) {
+      const no = impNo(g, r); const base = no ? 'n:' + no : 'x:' + [r.location, r.level, r.type, r.capacity, r.pump_type, r.name].map(impNorm).join('|');
+      const nth = occ.get(base) || 0; occ.set(base, nth + 1); const sig = base + '#' + nth;
+      const prev = tg._by.get(sig);
+      if (!prev) { const row = { ...r, _file: file.name }; tg._by.set(sig, row); tg.rows.push(row); continue; }
+      out.joined++;
+      if (no) { const diff = ['location', 'level', 'type', 'capacity'].filter(k => impNorm(prev[k]) && impNorm(r[k]) && impNorm(prev[k]) !== impNorm(r[k]));
+        if (diff.length) { out.conflicts.push({ group: tg.label, no: r.ref || r.code, a: { ...prev }, b: { ...r, _file: file.name }, diff, target: prev, pick: 'b' }); Object.assign(prev, r, { _file: file.name }); } }
+      else if (r.qty && prev.qty && +r.qty !== +prev.qty) out.conflicts.push({ group: tg.label, no: '', a: { ...prev }, b: { ...r, _file: file.name }, diff: ['qty'], target: prev, pick: 'b' });
+    }
+  }
+  out.groups.forEach(g => delete g._by); out.skipped = order.flatMap(x => x.res.skipped || []); out.notes = order.flatMap(x => x.res.notes || []);
+  return out;
+}
+function multiSummary(res) {
+  const items = res.groups.reduce((a, g) => a + g.rows.length, 0);
+  const show = r => esc([r.location, r.level, r.type, r.capacity, r.qty ? r.qty + ' Nos.' : ''].filter(Boolean).join(' · ') || '—');
+  return `<div class="card"><div class="card-b stack"><b>${res.files.length} files read on this phone</b>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>File</th><th>Systems</th><th>Items</th></tr></thead><tbody>${res.files.map(x => `<tr><td class="no-tr small">${esc(x.name)}</td><td>${x.systems}</td><td>${x.error ? `<span class="xs" style="color:var(--bad)">${esc(x.error)}</span>` : x.items}</td></tr>`).join('')}</tbody></table></div>
+    <div class="grid g3"><div class="kpi"><span>Merged</span><b>${items}</b></div><div class="kpi"><span>Same item joined</span><b>${res.joined}</b></div><div class="kpi"><span>To check</span><b style="color:${res.conflicts.length ? '#b06a00' : 'inherit'}">${res.conflicts.length}</b></div></div>
+    ${res.conflicts.length ? `<div><b>Check the differences – which is right?</b><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Item</th><th>File 1 says</th><th>File 2 says</th></tr></thead><tbody>${res.conflicts.map((c, i) => `<tr><td class="no-tr small"><b>${esc(c.no || c.group)}</b><div class="xs muted">${esc(c.group)}</div></td>
+      <td><label class="row nowrap" style="gap:6px"><input type="radio" name="cf${i}" value="a"><span class="small no-tr">${show(c.a)}<div class="xs muted">${esc(c.a._file || '')}</div></span></label></td><td><label class="row nowrap" style="gap:6px"><input type="radio" name="cf${i}" value="b" checked><span class="small no-tr">${show(c.b)}<div class="xs muted">${esc(c.b._file || '')} (newer)</div></span></label></td></tr>`).join('')}</tbody></table></div></div>` : ''}
+    <div class="xs muted">The same equipment is recognised by its number, or by type + location + capacity when the old file has no number. Missing numbers are filled in the checklist (EXT-…, FHC-…).</div></div></div>`;
+}
+function applyConflicts(res, root) { res.conflicts.forEach((c, i) => { const v = (root.querySelector(`[name=cf${i}]:checked`) || {}).value || 'b'; if (v === 'a') { Object.keys(c.target).forEach(k => delete c.target[k]); Object.assign(c.target, c.a); } }); }
 // share a site checklist with a colleague: a PDF list of the equipment that carries the full checklist inside
 DF.shareChecklist = async function (id) {
   const t = toast('Preparing the checklist…', 'ok', 8000);
@@ -1044,17 +1167,25 @@ DF.importOldReport = function (siteId, opts = {}) {
   const site = S.sites.find(x => x.id === siteId) || {};
   const m = modal({ title: receive ? 'Receive shared checklist' : 'Import old report (PDF or photo)', wide: true, foot: false, body: `<div id="impBody" class="stack">
     ${receive ? `<div class="alert info">Choose the checklist PDF a colleague sent you (or any report PDF made by this app, or an old PPM report). The site and its checklist are made in your app – then you make your own report from it.</div>` : `<div class="alert info">Choose last month's PPM report of ${esc(site.name || '')} (PDF made from Excel / Word). The app reads the extinguishers, hose cabinets, pumps, fire alarm, FM-200 and other systems with their numbers and locations, and builds the site checklist. Old ✓ / ✗ results are not copied.</div>`}
-    <label class="btn primary lg block">${ic('upload')} <span>Choose PDF report</span><input type="file" id="impFile" accept="application/pdf,.pdf" hidden></label>
+    <label class="btn primary lg block">${ic('upload')} <span>Choose PDF report(s) – one or several</span><input type="file" id="impFile" accept="application/pdf,.pdf" multiple hidden></label>
     <label class="btn lg block">${ic('cam')} <span>Photo or screenshot of a report</span><input type="file" id="impImg" accept="image/*" hidden></label>
     <div class="xs muted">PDF works without internet. A photo needs internet the first time (text recognition); take it straight, sharp and in good light.</div></div>` });
   const body = $('#impBody', m.el);
   $('#impImg', m.el).onchange = e => $('#impFile', m.el).onchange(e);
   $('#impFile', m.el).onchange = async e => {
-    const f = e.target.files[0]; if (!f) return; const isImg = /^image\//.test(f.type || '') || /\.(jpe?g|png|webp|heic|bmp)$/i.test(f.name || '');
+    const files = [...(e.target.files || [])].slice(0, 10); const f = files[0]; if (!f) return; const isImg = /^image\//.test(f.type || '') || /\.(jpe?g|png|webp|heic|bmp)$/i.test(f.name || '');
     body.innerHTML = `<div class="center stack" style="padding:20px"><div class="spin" style="margin:auto"></div><div id="impProg">Reading the report…</div></div>`;
     let res;
     try {
       await DF.loadScript('js/import-old.js');
+      if (files.length > 1) { // 3.14: several old reports / checklists of one site, read on the phone and merged into one list
+        await DF.loadScript('vendor/pdf.min.js'); window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
+        const each = [];
+        for (let i = 0; i < files.length; i++) { const el = $('#impProg', m.el); if (el) el.textContent = `Reading file ${i + 1} of ${files.length}: ${files[i].name}…`;
+          try { const pg = await DFImport.readPdf(files[i], (p, n) => { const x = $('#impProg', m.el); if (x) x.textContent = `File ${i + 1} of ${files.length} – page ${p} of ${n}…`; }); each.push({ file: files[i], res: DFImport.analyse(pg, { embedded: pg.embedded, templates: S.templates }) }); }
+          catch (x) { each.push({ file: files[i], res: { groups: [], skipped: [], error: x.message || 'could not be read' } }); } }
+        res = mergeImports(each);
+      } else {
       let pages;
       if (isImg) { // photo / screenshot: text recognition (Tesseract), loaded only now
         try { await DF.loadScript((window.DF_OCR_BASE || 'vendor/ocr/') + 'tesseract.min.js'); } catch (x) { throw new Error(navigator.onLine ? 'Text recognition could not be loaded. Please try again.' : 'Reading a photo needs internet (the first time). Connect to the internet, or use the PDF of the report.'); }
@@ -1066,10 +1197,11 @@ DF.importOldReport = function (siteId, opts = {}) {
         pages = await DFImport.readPdf(f, (p, n) => { const el = $('#impProg', m.el); if (el) el.textContent = `Reading page ${p} of ${n}…`; });
       }
       res = DFImport.analyse(pages, { embedded: pages.embedded, templates: S.templates });
+      }
     } catch (err) { console.error(err); body.innerHTML = `<div class="alert err">${esc(err.message || 'Could not read this file')}</div><button class="btn lg block" id="impAgain">${ic('upload')} <span>Choose another file</span></button>`; $('#impAgain', m.el).onclick = () => { m.close(); DF.importOldReport(siteId, opts); }; return; }
     if (!res.groups.length) { body.innerHTML = `<div class="alert warn">No inspection tables were found in this ${isImg ? 'photo' : 'PDF'}. Please use one of your PPM reports (extinguisher, hose reel, fire alarm, pump… pages)${isImg ? ', or take the photo again straight and sharp' : ''}.</div><button class="btn lg block" id="impAgain">${ic('upload')} <span>Choose another file</span></button>`; $('#impAgain', m.el).onclick = () => { m.close(); DF.importOldReport(siteId, opts); }; return; }
     const sample = g => g.rows.slice(0, 4).map(r => esc([r.ref || (g.native ? r.code : ''), r.pump_type ? (r.name || r.pump_type) : r.location, r.type && g.key !== 'fire_pumps' ? r.type : '', r.capacity].filter(Boolean).join(' · '))).join('<br>');
-    body.innerHTML = `${res.exact ? `<div class="alert ok">${ic('check')} <span>This PDF was made by this app – the equipment list is copied exactly.</span></div>` : res.app ? `<div class="alert info"><span>PDF made by this app (older version) – the equipment list was read from the pages. Please check it.</span></div>` : ''}<div class="small muted">Found in <b class="no-tr">${esc(f.name)}</b>${res.project ? ` – <span class="no-tr">${esc(res.project)}</span>` : ''}. Untick what you do not want.</div>
+    body.innerHTML = `${res.multi ? multiSummary(res) : res.exact ? `<div class="alert ok">${ic('check')} <span>This PDF was made by this app – the equipment list is copied exactly.</span></div>` : res.app ? `<div class="alert info"><span>PDF made by this app (older version) – the equipment list was read from the pages. Please check it.</span></div>` : ''}<div class="small muted">Found in <b class="no-tr">${esc(res.multi ? files.length + ' files' : f.name)}</b>${res.project ? ` – <span class="no-tr">${esc(res.project)}</span>` : ''}. Untick what you do not want.</div>
       <div class="stack imp-list">${res.groups.map((g, i) => `<label class="imp-g"><input type="checkbox" data-g="${i}" checked><div class="grow"><b>${esc(g.label)}</b>${g.unit ? ` <span class="badge no-tr">${esc(g.unit)}</span>` : ''}
         <div class="small">${g.rows.length ? `<b>${g.rows.length}</b> <span>${g.key === 'fire_pumps' ? 'pumps' : 'items'}</span>` : '<span>Checklist (NFPA items)</span>'} · ${g.pages.length ? `<span class="muted">page ${g.pages.join(', ')}</span>` : ''}</div>
         ${g.generic ? '<div class="xs" style="color:var(--warn,#b45309)">The old report does not name the pumps – electric, jockey and diesel pumps are added. Delete what is not on site.</div>' : ''}
@@ -1089,6 +1221,7 @@ DF.importOldReport = function (siteId, opts = {}) {
     if ($('#impMode', m.el)) $$('#impMode button', m.el).forEach(b => b.onclick = () => { mode = b.dataset.v; $$('#impMode button', m.el).forEach(x => x.classList.toggle('on', x === b)); });
     $('#impGo', m.el).onclick = async () => {
       const chosen = $$('[data-g]', m.el).filter(x => x.checked).map(x => +x.dataset.g); if (!chosen.length) return toast('Tick at least one system', 'warn');
+      if (res.multi) applyConflicts(res, m.el);
       $('#impGo', m.el).disabled = true;
       try {
         await DF.loadRef(true).catch(() => {});
@@ -1102,6 +1235,8 @@ DF.importOldReport = function (siteId, opts = {}) {
         let cl = await api('GET', `/api/sites/${siteId}/checklist`);
         if (!cl.id) cl = await api('POST', `/api/sites/${siteId}/checklist`, { empty: true });
         const secs = sectionsFromImport(res, chosen);
+        // every item has its own number: missing numbers are filled and a number used twice in the old files is renumbered
+        const dupN = DF.Num ? DF.Num.fixDuplicates(secs, {}) : 0; if (dupN) toast(`${dupN} number(s) were used twice in the old file(s) – the second one got the next free number`, 'warn', 7000);
         const header = { ...cl.header };
         if (!header.engineer && res.engineer && !/incharge/i.test(res.engineer)) header.engineer = res.engineer;
         if (receive && res.madeBy && res.madeBy !== (S.me || {}).name) header.made_by = res.madeBy; // keep who made the checklist

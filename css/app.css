@@ -409,3 +409,59 @@ select.inp { max-width: 100%; }
 }
 .rpt-swipe { display: none; text-align: center; color: #fff; font-size: 12px; padding: 0 0 8px; }
 
+
+/* ---- 3.14 team work, names, simple mode ---- */
+.bi { display: inline-flex; flex-direction: column; line-height: 1.25; text-align: start; }
+.bi .ar { font-family: Tajawal, Arial, sans-serif; font-size: 1.04em; }
+.btn .bi, .sm-tile .bi { align-items: center; text-align: center; }
+.tm-bar { display: inline-block; vertical-align: middle; width: 100%; max-width: 160px; height: 8px; background: #e8ecf2; border-radius: 5px; overflow: hidden; margin-inline-end: 6px; }
+.tm-bar i { display: block; height: 8px; background: var(--ok, #1e8e4e); border-radius: 5px; }
+.who-b { display: inline-block; margin-inline-start: 6px; padding: 0 7px; border-radius: 9px; background: #e2ecfb; color: #1d4f9a; font-size: 11px; font-weight: 700; white-space: nowrap; vertical-align: middle; }
+.who-b.busy { background: #fff0c8; color: #8a5a00; }
+.inp.ar-auto { background: #eef4fd; }
+.sugg .sg-ar { color: var(--muted, #667); font-size: .92em; }
+#teamCard .card-h .ttl { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.tm-inv .btn { white-space: nowrap; }
+.sm-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 20px; font-weight: 800; color: var(--navy, #0f2142); flex-wrap: wrap; }
+.sm-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.sm-tile { color: #fff !important; border-radius: 14px; padding: 18px 10px; min-height: 118px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; font-size: 16px; font-weight: 800; text-decoration: none; text-align: center; }
+.sm-tile .sm-ic { width: 36px; height: 36px; fill: #fff; }
+.sm-tile small { font-weight: 400; opacity: .9; font-size: 12px; }
+.sm-inv { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.sm-help { font-size: 14px; }
+.sm-top { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+.sm-state { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 12px; background: #e7f6ec; color: #17663a; }
+.sm-state.off { background: #fff4e5; color: #a65b00; } .sm-state.busy { background: #eef1f6; color: #556; }
+.sm-prog { background: #fff; border: 1px solid var(--line, #dde2ea); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; font-weight: 700; }
+.sm-prog .tm-bar { max-width: none; height: 12px; margin-top: 6px; } .sm-prog .tm-bar i { height: 12px; }
+.sm-item { display: flex; gap: 14px; align-items: center; background: #fff; border: 1px solid var(--line, #dde2ea); border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+.sm-pic { flex-shrink: 0; background: #f6f8fb; border-radius: 12px; padding: 6px 10px; }
+.sm-no-big { font-size: 26px; font-weight: 900; letter-spacing: .5px; color: var(--navy, #0f2142); }
+.sm-where { font-size: 16px; font-weight: 700; }
+.sm-q { background: #fff; border: 1px solid var(--line, #dde2ea); border-radius: 12px; padding: 12px; margin-bottom: 8px; }
+.sm-q.bad { border-color: #f3b7b0; background: #fff7f6; }
+.sm-qt { font-size: 15px; font-weight: 700; margin-bottom: 8px; }
+.sm-ans { display: flex; gap: 8px; flex-wrap: wrap; }
+.sm-ans button { flex: 1 1 120px; min-height: 58px; border-radius: 12px; border: 2px solid #c9d1dd; background: #fff; font-size: 15px; font-weight: 800; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.sm-ans .sm-na { flex: 0 0 58px; color: #778; }
+.sm-ans .sm-ok.on { background: #1e8e4e; border-color: #1e8e4e; color: #fff; }
+.sm-ans .sm-no.on { background: #c8102e; border-color: #c8102e; color: #fff; }
+.sm-ans .sm-na.on { background: #778; border-color: #778; color: #fff; }
+.sm-why { margin-top: 10px; font-weight: 700; color: #7a1414; }
+.sm-chips { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 6px; }
+.sm-chips button { min-height: 52px; border-radius: 10px; border: 2px solid #e3c2c2; background: #fff; font-size: 13px; font-weight: 700; cursor: pointer; }
+.sm-chips button.on { border-color: #c8102e; background: #fdecea; }
+.sm-rem { display: flex; gap: 8px; margin: 8px 0; } .sm-rem .inp { flex: 1; min-height: 48px; }
+.sm-tools { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; } .sm-tools .btn { flex: 1 1 200px; white-space: normal; }
+.sm-nav { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 8px; position: sticky; bottom: 0; background: var(--bg, #f3f5f9); padding: 8px 0; }
+.sm-nav .btn { white-space: normal; min-height: 58px; }
+.sm-insp { justify-content: center; min-height: 58px; font-size: 16px; }
+@media (max-width: 420px) { .sm-nav { grid-template-columns: 1fr 1fr; } .sm-nav #smNext { grid-column: 1 / -1; } .sm-no-big { font-size: 22px; } .sm-tiles { gap: 8px; } .sm-tile { min-height: 104px; font-size: 15px; } }
+/* 3.14 – Continue team report (home screens) */
+.tm-cont{display:flex;align-items:center;gap:12px;padding:14px 16px;margin-bottom:12px;border:2px solid #1e7d4f;background:#eaf7ef;color:#0f2142;text-decoration:none;font-weight:600}
+.tm-cont small,.sm-cont small{display:block;font-weight:400;font-size:12px;color:#4b5563;margin-top:2px}
+.sm-cont{display:flex;align-items:center;gap:12px;padding:18px 16px;margin:0 0 12px;border-radius:14px;background:#1e7d4f;color:#fff;text-decoration:none;font-size:18px;font-weight:700}
+.sm-cont small{color:#e7f5ec;font-size:13px}
+.sm-cont .ic,.tm-cont .ic{flex:0 0 auto;width:26px;height:26px}
+/* 3.14: team buttons wrap on narrow phones */
+.tm-acts .btn{white-space:normal;text-align:left;height:auto;min-height:44px;line-height:1.3;max-width:100%}

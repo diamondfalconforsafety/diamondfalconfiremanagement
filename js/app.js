@@ -36,7 +36,7 @@ const P = {
   copy: 'M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z',
   hist: 'M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 7 7 7 7 0 0 1-4.9-2l-1.4 1.4A9 9 0 1 0 13 3zm-1 5v5l4.3 2.5.7-1.2-3.5-2.1V8H12z',
   menu: 'M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z', more: 'M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
-  up: 'M7.4 15.4 12 10.8l4.6 4.6L18 14l-6-6-6 6z', down: 'M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z', back: 'M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20v-2z',
+  up: 'M7.4 15.4 12 10.8l4.6 4.6L18 14l-6-6-6 6z', down: 'M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z', back: 'M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20v-2z', fwd: 'M4 11h12.2l-5.6-5.6L12 4l8 8-8 8-1.4-1.4 5.6-5.6H4v-2z', chev: 'M8.6 16.6 13.2 12 8.6 7.4 10 6l6 6-6 6z',
   sign: 'M3 17.2V21h3.8l11-11-3.8-3.8L3 17.2zM21 21H11v-2h10v2z', bell: 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1l-2-2z',
   fire: 'M13.5.7s.7 2.6.7 4.7c0 2-1.3 3.7-3.4 3.7-2 0-3.5-1.7-3.5-3.7l.1-.4C5.3 7.4 4 10.6 4 14a8 8 0 0 0 16 0c0-5.4-2.6-10.2-6.5-13.3zM11.7 19c-1.8 0-3.2-1.4-3.2-3.1 0-1.6 1-2.8 2.8-3.1 1.8-.4 3.6-1.2 4.6-2.6.4 1.3.6 2.6.6 4 0 2.6-2.1 4.8-4.8 4.8z',
   bolt: 'M7 2v11h3v9l7-12h-4l4-8z', download: 'M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z', upload: 'M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z',
@@ -272,6 +272,7 @@ function shell(active) {
       <div class="main"><header class="topbar"><button class="btn ghost icon burger" id="burger" aria-label="Menu">${ic('menu')}</button>
         <div class="grow ellipsis" style="font-weight:700;color:var(--navy)" id="topttl">${esc(window.DF_LANG !== 'en' && c.name_ar ? c.name_ar : c.name)}</div>
         <span id="net" class="net hidden"></span>
+        ${DF.Arabic ? `<a class="btn ghost icon" href="#/search" id="srchBtn" title="Search">${ic('search')}</a>` : ''}
         <button class="btn ghost no-tr" id="langBtn" title="Language" style="font-weight:800;padding:6px 10px">${window.DF_LANG === 'en' ? 'عربي' : 'EN'}</button>
         ${window.DF_OPEN && window.DF_CLOUD ? `<a class="btn ghost icon bell-btn" href="#/notices" title="Notifications">${ic('bell')}<span id="nbell" class="nbell hidden"></span></a>` : window.DF_LOCAL ? '' : `<a class="btn ghost icon" href="#/inbox" title="Inbox">${ic('bell')}<span id="unread" class="badge bad hidden" style="margin-left:-8px"></span></a>`}
         <a class="btn ghost icon" href="#/profile" title="My profile">${ic('user')}</a>
@@ -424,6 +425,7 @@ route('/setup', async () => {
 // ------------------------------------------------------------------ dashboard
 const TYPE_COLORS = { ppm: '#22396b', emergency: '#d71920', installation: '#1f5fbf', repair: '#f39c1f' };
 route('/dashboard', async ({ params }) => {
+  if (DF.Simple && DF.Simple.on() && params.get('full') !== '1') return DF.Simple.home(); // 3.14: technicians – big buttons, English + Arabic
   const from = params.get('from') || '', to = params.get('to') || '';
   const d = await api('GET', `/api/dashboard?from=${from}&to=${to}`);
   S.pendingUsers = d.counts.pendingUsers; shell('dashboard');
@@ -439,7 +441,7 @@ route('/dashboard', async ({ params }) => {
     <div class="page-h"><div><h1>Welcome, ${esc(S.me.name.split(' ')[0])}</h1><div class="sub">${esc(window.DF_LOCAL ? (S.me.job_title || "") : ROLE_LABEL[S.me.role])} · ${new Date().toLocaleDateString(window.DF_LANG === 'en' ? 'en-GB' : 'ar-u-nu-latn-ca-gregory', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div></div>
       <form class="row right ${window.DF_LOCAL ? 'hidden' : ''}" id="dfilter"><input class="inp" type="date" name="from" value="${esc(from)}" style="width:auto" title="From"><input class="inp" type="date" name="to" value="${esc(to)}" style="width:auto" title="To"><button class="btn">Filter</button>${from || to ? '<a class="btn ghost" href="#/dashboard">Clear</a>' : ''}</form></div>
     ${d.counts.pendingUsers || d.counts.resetRequests ? `<div class="alert warn row" style="margin-bottom:14px">${ic('users')}<span class="grow">${d.counts.pendingUsers ? `<b>${d.counts.pendingUsers}</b> employee registration(s) awaiting approval. ` : ''}${d.counts.resetRequests ? `<b>${d.counts.resetRequests}</b> password reset request(s).` : ''}</span><a class="btn sm" href="#/admin/users">Review</a></div>` : ''}
-    ${can('reports.create') ? `<div class="tiles">
+    <div id="tmCont"></div>${can('reports.create') ? `<div class="tiles">
       <a class="tile t-green" href="#/monthly">${ic('hist')}<b>Monthly Visit</b><small>Report from the site checklist</small></a>
       <a class="tile t-red" href="#/new/ppm">${ic('ppm')}<b>New PPM Inspection</b></a>
       <a class="tile t-navy" href="#/reports/ppm">${ic('doc')}<b>My Reports</b></a>
@@ -457,6 +459,7 @@ route('/dashboard', async ({ params }) => {
       <div class="card" id="defcard"><div class="card-h"><h2>Open deficiencies</h2><span class="muted small">latest PPM per site</span></div><div class="card-b flush" style="max-height:420px;overflow:auto">${d.deficiencies.length ? `<table class="tbl"><tbody>${d.deficiencies.map(x => `<tr class="click" onclick="location.hash='#/report/${x.report_id}'"><td><b class="small">${esc(x.site_name || '')}</b><div class="xs muted">${esc(x.section)} · ${esc(x.item)}</div></td><td><span class="badge bad">${esc(x.issue)}</span>${x.remarks ? `<div class="xs muted">${esc(x.remarks)}</div>` : ''}</td></tr>`).join('')}</tbody></table>` : `<div class="empty small">${ic('check')}<div>No open deficiencies 🎉</div></div>`}</div></div>
     </div>`;
   if (window.innerWidth < 960) $('#dgrid').style.gridTemplateColumns = '1fr';
+  if (DF.Team && DF.Team.fillContinue) DF.Team.fillContinue($('#tmCont'), false);
   $('#dfilter').onsubmit = e => { e.preventDefault(); const f = new FormData(e.target); go(`/dashboard?from=${f.get('from')}&to=${f.get('to')}`); };
   if ($('#scanBtn')) $('#scanBtn').onclick = () => DF.Scanner.open(code => DF.equipmentLookup(code));
   if (params.get('def')) $('#defcard').scrollIntoView({ behavior: 'smooth' });
@@ -533,14 +536,16 @@ route('/profile', async () => {
     ${fld('current', 'Current password', 'password', 'required autocomplete="current-password"')}${fld('password', 'New password', 'password', 'required minlength="8" autocomplete="new-password"')}${fld('password2', 'Confirm new password', 'password', 'required')}
     <button class="btn navy" type="submit">Change password</button><p class="xs muted" style="margin:0">Changing your password signs you out on all other devices.</p></div></form></div>
   <div class="card" style="margin-top:14px"><div class="card-h"><h2>Language</h2></div><div class="card-b row"><select class="inp no-tr" id="langSel" style="max-width:260px"><option value="ar" ${window.DF_LANG === 'en' ? '' : 'selected'}>العربية</option><option value="en" ${window.DF_LANG === 'en' ? 'selected' : ''}>English</option></select></div></div>
+  ${DF.Simple && DF.Cloud && !DF.Cloud.sup && !DF.Cloud.filer ? `<div class="card" style="margin-top:14px"><div class="card-h"><h2>Simple mode · الوضع المبسط</h2></div><div class="card-b"><label class="check"><input type="checkbox" id="smOn" ${DF.Simple.on() ? 'checked' : ''}> <span>Big buttons, English and Arabic together, one item at a time · أزرار كبيرة، الإنجليزية والعربية معاً، عنصر واحد في كل مرة</span></label></div></div>` : ''}
   ${window.DF_APP ? `<div class="card" style="margin-top:14px"><div class="card-h"><h2>How the app works</h2></div><div class="card-b stack">
-    <div><b>${window.DF_OPEN ? 'Online account – your own workspace' : window.DF_ART ? 'Web page – shared with the team (Claude sign-in)' : window.DF_CLOUD ? 'Google cloud – shared with the team' : window.DF_LOCAL ? 'This phone only' : 'Company team'}</b>${window.DF_CLOUD ? ` · <span class="small muted no-tr">${esc(me.email)}</span>` : ''}${window.DF_API ? ` · <span class="small muted">${esc(window.DF_API)}</span>` : ''}</div>
+    <div><b>${window.DF_OPEN ? 'Online account – your own workspace' : window.DF_ART ? 'Web page – shared with the team (account sign-in)' : window.DF_CLOUD ? 'Google cloud – shared with the team' : window.DF_LOCAL ? 'This phone only' : 'Company team'}</b>${window.DF_CLOUD ? ` · <span class="small muted no-tr">${esc(me.email)}</span>` : ''}${window.DF_API ? ` · <span class="small muted">${esc(window.DF_API)}</span>` : ''}</div>
     ${window.DF_OPEN ? '<div class="small muted">Your reports, sites and checklists are saved in your own account. Sign in on any phone or computer to open them.</div>' : window.DF_ART ? '<div class="small muted">Everyone works on the same data from this one link. The owner adds people from claude.ai with the Share button (give technicians “Contributor” access).</div>' : window.DF_CLOUD ? `${me.role === 'admin' ? `<div class="small muted">Technicians need these Google cloud settings once. Send them by WhatsApp:</div><button class="btn lg" id="cfgShare">${ic('share')} <span>Send settings to a technician</span></button>` : ''}<button class="btn lg" id="toTeam">${ic('gear')} <span>Change how the app works</span></button>` : window.DF_LOCAL ? `<button class="btn navy lg" id="toTeam">${ic('users')} <span>Connect to company server</span></button>` : `<button class="btn lg" id="toLocal">${ic('user')} <span>This phone only</span></button>`}</div></div>` : ''}
   <div class="card ${window.DF_LOCAL ? 'hidden' : ''}" style="margin-top:14px"><div class="card-h"><h2>My permissions</h2></div><div class="card-b chips">${me.perms.map(p => `<span class="chip on" style="cursor:default">${esc(p)}</span>`).join('') || '<span class="muted">No special permissions</span>'}</div></div>`;
   if ($('#cfgShare')) $('#cfgShare').onclick = () => DF.shareCloudConfig();
   if ($('#toTeam')) $('#toTeam').onclick = () => { try { localStorage.removeItem('dfs_mode'); } catch {} DF.modeScreen(); };
   if ($('#toLocal')) $('#toLocal').onclick = async () => { if (await confirmDlg('Switch to this phone only? Team reports stay on the server.', { ok: 'Switch' })) { try { localStorage.setItem('dfs_mode', 'local'); localStorage.removeItem('dfs_token'); } catch {} location.hash = '#/dashboard'; location.reload(); } };
   $('#langSel').onchange = e => { try { localStorage.setItem('dfs_lang', e.target.value); } catch {} location.reload(); };
+  if ($('#smOn')) $('#smOn').onchange = e => { DF.Simple.set(e.target.checked); toast(e.target.checked ? 'Simple mode on · الوضع المبسط مفعل' : 'Simple mode off · الوضع المبسط متوقف'); };
   bindForm($('#pf'), async (d, msg) => { await api('PUT', '/api/auth/profile', d); S.me.name = d.name; msgBox(msg, 'Profile saved', 'ok'); });
   bindForm($('#cp'), async (d, msg) => { if (d.password !== d.password2) throw new Error('Passwords do not match'); await api('POST', '/api/auth/change-password', d); $('#cp').reset(); msgBox(msg, 'Password changed', 'ok'); });
 }, { nav: 'profile' });
@@ -551,13 +556,13 @@ route('/sites', async () => {
   const edit = can('sites.manage');
   $('#page').innerHTML = `<div class="page-h"><div><h1>Clients & Sites</h1><div class="sub">${S.clients.length} client(s) · ${S.sites.length} site(s)</div></div>
     ${edit || can('reports.create') ? `<div class="row right"><button class="btn" id="rcvCl2">${ic('download')} <span>Receive shared checklist</span></button><button class="btn" id="addC">${ic('plus')} Client</button><button class="btn primary" id="addS">${ic('plus')} Site</button></div>` : ''}</div>
-    <div class="tabs"><a href="#" class="on" data-t="s">Sites</a><a href="#" data-t="c">Clients</a></div><div id="tab"></div>`;
-  const showSites = () => { $('#tab').innerHTML = `<div class="card">${S.sites.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Site</th><th>Client</th><th>Location</th><th>Equipment</th><th>Last report</th><th></th></tr></thead><tbody>${S.sites.map(s => `<tr><td><b>${esc(s.name)}</b></td><td>${esc(s.client_name || '-')}</td><td>${esc([s.address, s.city].filter(Boolean).join(', '))}</td><td><a href="#/equipment?site_id=${s.id}">${s.equipment_count}</a></td><td>${s.last_report ? `<a href="#/reports/all?site_id=${s.id}">${fmtDate(s.last_report)}</a>` : '-'}</td>
+    ${DF.Team ? DF.Team.banner() : ''}<div class="tabs"><a href="#" class="on" data-t="s">Sites</a><a href="#" data-t="c">Clients</a></div><div id="tab"></div>`;
+  const showSites = () => { $('#tab').innerHTML = `<div class="card">${S.sites.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Site</th><th>Client</th><th>Location</th><th>Equipment</th><th>Last report</th><th></th></tr></thead><tbody>${S.sites.map(s => `<tr><td><b class="no-tr">${esc(s.name)}</b>${s.name_ar ? `<div class="xs no-tr" dir="rtl" style="text-align:start">${esc(s.name_ar)}</div>` : ''}${s.team ? ' <span class="badge approved xs">Team</span>' : ''}</td><td class="no-tr">${esc(s.client_name || '-')}${s.client_name_ar ? `<div class="xs" dir="rtl" style="text-align:start">${esc(s.client_name_ar)}</div>` : ''}</td><td>${esc([s.address, s.city].filter(Boolean).join(', '))}</td><td><a href="#/equipment?site_id=${s.id}">${s.equipment_count}</a></td><td>${s.last_report ? `<a href="#/reports/all?site_id=${s.id}">${fmtDate(s.last_report)}</a>` : '-'}</td>
     <td style="white-space:nowrap">${can('reports.create') ? `<button class="btn sm ${s.checklist_id ? '' : 'ghost'}" data-cl="${s.id}" title="Site checklist">${ic('tpl')}<span class="hide-m">Checklist</span></button>` : ''}${edit ? `<button class="btn sm ghost" data-es="${s.id}">${ic('edit')}</button><button class="btn sm ghost" data-ds="${s.id}">${ic('trash')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${ic('site')}<div>No sites yet. Add your first client site.</div></div>`}</div>`;
     $$('[data-cl]').forEach(b => b.onclick = () => DF.openChecklist(+b.dataset.cl));
     $$('[data-es]').forEach(b => b.onclick = () => DF.siteDialog(S.sites.find(s => s.id === +b.dataset.es)).then(r => r && DF.render()));
     $$('[data-ds]').forEach(b => b.onclick = async () => { if (await confirmDlg('Delete this site? Sites with reports cannot be deleted.', { danger: true, ok: 'Delete' })) { try { await api('DELETE', '/api/sites/' + b.dataset.ds); toast('Site deleted'); DF.render(); } catch (e) { toast(e.message, 'err'); } } }); };
-  const showClients = () => { $('#tab').innerHTML = `<div class="card">${S.clients.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Client</th><th>Contact</th><th>Phone / Email</th><th>Sites</th><th></th></tr></thead><tbody>${S.clients.map(c => `<tr><td><b>${esc(c.name)}</b><div class="xs muted">${esc(c.address || '')}</div></td><td>${esc(c.contact_person || '')}</td><td>${esc(c.phone || '')}<div class="xs muted">${esc(c.email || '')}</div></td><td>${c.site_count}</td>
+  const showClients = () => { $('#tab').innerHTML = `<div class="card">${S.clients.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Client</th><th>Contact</th><th>Phone / Email</th><th>Sites</th><th></th></tr></thead><tbody>${S.clients.map(c => `<tr><td><b class="no-tr">${esc(c.name)}</b>${c.name_ar ? `<div class="xs no-tr" dir="rtl" style="text-align:start">${esc(c.name_ar)}</div>` : ''}<div class="xs muted">${esc(c.address || '')}</div></td><td>${esc(c.contact_person || '')}</td><td>${esc(c.phone || '')}<div class="xs muted">${esc(c.email || '')}</div></td><td>${c.site_count}</td>
     <td>${edit ? `<button class="btn sm ghost" data-ec="${c.id}">${ic('edit')}</button><button class="btn sm ghost" data-dc="${c.id}">${ic('trash')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${ic('users')}<div>No clients yet.</div></div>`}</div>`;
     $$('[data-ec]').forEach(b => b.onclick = () => DF.clientDialog(S.clients.find(c => c.id === +b.dataset.ec)).then(r => r && DF.render()));
     $$('[data-dc]').forEach(b => b.onclick = async () => { if (await confirmDlg('Delete this client? Its sites will remain but without a client.', { danger: true, ok: 'Delete' })) { await api('DELETE', '/api/clients/' + b.dataset.dc); toast('Client deleted'); DF.render(); } }); };
@@ -568,20 +573,23 @@ route('/sites', async () => {
 }, { nav: 'sites' });
 
 DF.clientDialog = (c = {}) => new Promise(res => {
-  const m = modal({ title: c.id ? 'Edit client' : 'New client', body: `<form class="stack" id="cf"><div class="msg"></div>${['name|Client / company name *', 'contact_person|Contact person', 'phone|Phone', 'email|Email', 'address|Address'].map(x => { const [k, l] = x.split('|'); return `<div class="field"><label class="f">${l}</label><input class="inp" name="${k}" value="${esc(c[k] || '')}" ${k === 'name' ? 'required' : ''}></div>`; }).join('')}<button class="hidden" type="submit"></button></form>`,
+  const m = modal({ title: c.id ? 'Edit client' : 'New client', body: `<form class="stack" id="cf"><div class="msg"></div>${['name|Client / company name *', 'name_ar|Arabic name · الاسم بالعربية (filled in automatically)', 'contact_person|Contact person', 'phone|Phone', 'email|Email', 'address|Address'].map(x => { const [k, l] = x.split('|'); return `<div class="field"><label class="f">${l}</label><input class="inp" name="${k}" value="${esc(c[k] || '')}" ${k === 'name' ? 'required' : ''}></div>`; }).join('')}<button class="hidden" type="submit"></button></form>`,
     foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" id="cfs">Save</button>`, onClose: () => res(null) });
   const f = $('#cf', m.el); $('#cfs', m.el).onclick = () => f.requestSubmit();
+  if (DF.Arabic) { const ar = $('[name=name_ar]', f); ar.setAttribute('dir', 'rtl'); ar.classList.add('no-tr'); f.insertAdjacentHTML('beforeend', `<input type="hidden" name="name_ar_auto" value="${c.name_ar_auto ? 1 : 0}">`); DF.Arabic.pair($('[name=name]', f), ar, $('[name=name_ar_auto]', f)); }
   f.onsubmit = async e => { e.preventDefault(); const d = Object.fromEntries(new FormData(f)); try { const r = c.id ? await api('PUT', '/api/clients/' + c.id, d) : await api('POST', '/api/clients', d); await DF.loadRef(); toast('Client saved'); m.el.remove(); res(r.id || c.id); } catch (err) { msgBox($('.msg', f), err.message); } };
 });
 DF.siteDialog = (s = {}) => new Promise(res => {
   const m = modal({ title: s.id ? 'Edit site' : 'New site', body: `<form class="stack" id="sf"><div class="msg"></div>
     <div class="field"><label class="f">Site / project name *</label><input class="inp" name="name" value="${esc(s.name || '')}" required></div>
+    <div class="field"><label class="f">Arabic name · اسم الموقع بالعربية <span class="xs muted">(filled in automatically – correct it if needed)</span></label><input class="inp no-tr" name="name_ar" dir="rtl" value="${esc(s.name_ar || '')}"><input type="hidden" name="name_ar_auto" value="${s.name_ar_auto ? 1 : 0}"></div>
     <div class="field"><label class="f">Client</label><div class="row nowrap"><select class="inp" name="client_id"><option value="">— none —</option>${S.clients.map(c => `<option value="${c.id}" ${c.id === s.client_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select><button type="button" class="btn" id="nc" title="New client">${ic('plus')}</button></div></div>
     <div class="field"><label class="f">Address / location</label><input class="inp" name="address" value="${esc(s.address || '')}"></div>
     <div class="field"><label class="f">City</label><input class="inp" name="city" value="${esc(s.city || 'Jeddah')}"></div>
     <div class="field"><label class="f">Notes</label><textarea class="inp" name="notes">${esc(s.notes || '')}</textarea></div><button class="hidden" type="submit"></button></form>`,
     foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" id="sfs">Save site</button>`, onClose: () => res(null) });
   const f = $('#sf', m.el); $('#sfs', m.el).onclick = () => f.requestSubmit();
+  if (DF.Arabic) DF.Arabic.pair($('[name=name]', f), $('[name=name_ar]', f), $('[name=name_ar_auto]', f));
   $('#nc', m.el).onclick = async () => { const id = await DF.clientDialog(); if (id) { const sel = $('[name=client_id]', f); sel.innerHTML = `<option value="">— none —</option>` + S.clients.map(c => `<option value="${c.id}" ${c.id === id ? 'selected' : ''}>${esc(c.name)}</option>`).join(''); } };
   f.onsubmit = async e => { e.preventDefault(); const d = Object.fromEntries(new FormData(f)); try { const r = s.id ? await api('PUT', '/api/sites/' + s.id, d) : await api('POST', '/api/sites', d); await DF.loadRef(); toast('Site saved'); m.el.remove(); res(r.id || s.id); } catch (err) { msgBox($('.msg', f), err.message); } };
 });
@@ -664,7 +672,8 @@ DF.openChecklist = async function (siteId) {
 DF.startFromChecklist = async function (siteId) {
   const open = await DF.findOpenReport(siteId, 'ppm');
   if (open === false) return; if (open && open !== 'new') return go('/report/' + open.id);
-  try { const rep = await api('POST', `/api/sites/${siteId}/checklist/start`, { type: 'ppm', header: { inspection_date: today(), technician1: S.me.name } }); toast(`Report ${rep.report_no} created`); go('/report/' + rep.id); }
+  const how = DF.Team ? await DF.Team.askMode() : 'alone'; if (!how) return;
+  try { const rep = await api('POST', `/api/sites/${siteId}/checklist/start`, { type: 'ppm', header: { inspection_date: today(), technician1: S.me.name }, ...(how === 'team' ? { team: { mode: 'none', members: [] } } : {}) }); toast(`Report ${rep.report_no} created`); go('/report/' + rep.id + (how === 'team' ? '?team=setup' : '')); }
   catch (e) { toast(e.message, 'err'); }
 };
 DF.saveAsChecklist = async function (rep) {
@@ -685,8 +694,8 @@ route('/monthly', async () => {
   await DF.loadRef();
   const list = [...S.sites].sort((a, b) => (b.last_ppm ? 1 : 0) - (a.last_ppm ? 1 : 0) || a.name.localeCompare(b.name));
   $('#page').innerHTML = `<div class="page-h"><div><h1>Monthly Visit</h1><div class="sub">Choose the site. The report is made from the site checklist – you only fill in the results.</div></div><button class="btn right" id="rcvCl">${ic('download')} <span>Receive shared checklist</span></button></div>
-    <div class="search" style="margin-bottom:12px">${ic('search')}<input class="inp" id="mvq" placeholder="Search site"></div>
-    <div class="mv-list">${list.map(s => { const [no, date, st] = (s.last_ppm || '').split('|'); return `<div class="card mv" data-n="${esc((s.name + ' ' + (s.client_name || '')).toLowerCase())}"><div class="mv-h"><div class="grow"><b>${esc(s.name)}</b><div class="small muted">${esc(s.client_name || '')}</div>
+    ${DF.Team ? DF.Team.banner() : ''}<div class="search" style="margin-bottom:12px">${ic('search')}<input class="inp" id="mvq" placeholder="Search site · ابحث عن موقع"></div>
+    <div class="mv-list">${list.map(s => { const [no, date, st] = (s.last_ppm || '').split('|'); return `<div class="card mv" data-n="${esc((s.name + ' ' + (s.client_name || '') + ' ' + (s.name_ar || '') + ' ' + (s.client_name_ar || '')).toLowerCase())}" data-id="${s.id}"><div class="mv-h"><div class="grow"><b class="no-tr">${esc(s.name)}</b>${s.name_ar ? ` <span class="small no-tr" dir="rtl">(${esc(s.name_ar)})</span>` : ''}${s.team ? ' <span class="badge approved xs">Team</span>' : ''}<div class="small muted no-tr">${esc(DF.Arabic ? DF.Arabic.both(s.client_name || '', s.client_name_ar || '') : s.client_name || '')}</div>
       <div class="small">${no ? `<span>Last report</span>: ${esc(no)} · ${fmtDate(date)}` : '<span class="muted">No report yet</span>'}</div></div></div>
       <div class="small">${s.checklist_id ? `<span class="badge active">${ic('tpl')} <span>Checklist ready</span></span>` : '<span class="muted">No checklist yet</span>'}</div></div></div>
       ${s.checklist_id ? `<button class="btn primary lg block" data-start="${s.id}">${ic('copy')} <span>Start this month's report</span></button>
@@ -696,7 +705,7 @@ route('/monthly', async () => {
   $$('[data-start]').forEach(b => b.onclick = () => DF.startFromChecklist(+b.dataset.start));
   $('#rcvCl').onclick = () => DF.importOldReport(null);
   $$('[data-cl]').forEach(b => b.onclick = () => DF.openChecklist(+b.dataset.cl));
-  $('#mvq').oninput = e => { const t = e.target.value.toLowerCase(); $$('.mv').forEach(c => { c.style.display = c.dataset.n.includes(t) ? '' : 'none'; }); };
+  $('#mvq').oninput = e => { const t = e.target.value; $$('.mv').forEach(c => { const st = S.sites.find(x => x.id === +c.dataset.id) || {}; c.style.display = !t.trim() || (DF.Arabic ? DF.Arabic.score(t, st.name, st.name_ar, st.client_name, st.client_name_ar) : c.dataset.n.includes(t.toLowerCase())) ? '' : 'none'; }); };
   $$('[data-site]').forEach(b => b.onclick = async () => {
     const open = await DF.findOpenReport(b.dataset.site, 'ppm');
     if (open && open !== 'new') return go('/report/' + open.id);
