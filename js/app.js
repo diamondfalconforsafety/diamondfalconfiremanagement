@@ -36,7 +36,7 @@ const P = {
   copy: 'M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z',
   hist: 'M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 7 7 7 7 0 0 1-4.9-2l-1.4 1.4A9 9 0 1 0 13 3zm-1 5v5l4.3 2.5.7-1.2-3.5-2.1V8H12z',
   menu: 'M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z', more: 'M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
-  up: 'M7.4 15.4 12 10.8l4.6 4.6L18 14l-6-6-6 6z', down: 'M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z', back: 'M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20v-2z', fwd: 'M4 11h12.2l-5.6-5.6L12 4l8 8-8 8-1.4-1.4 5.6-5.6H4v-2z', chev: 'M8.6 16.6 13.2 12 8.6 7.4 10 6l6 6-6 6z',
+  up: 'M7.4 15.4 12 10.8l4.6 4.6L18 14l-6-6-6 6z', down: 'M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z', back: 'M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20v-2z', clock: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l5.2 3.2.8-1.3-4.5-2.7z', fwd: 'M4 11h12.2l-5.6-5.6L12 4l8 8-8 8-1.4-1.4 5.6-5.6H4v-2z', chev: 'M8.6 16.6 13.2 12 8.6 7.4 10 6l6 6-6 6z',
   sign: 'M3 17.2V21h3.8l11-11-3.8-3.8L3 17.2zM21 21H11v-2h10v2z', bell: 'M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1l-2-2z',
   fire: 'M13.5.7s.7 2.6.7 4.7c0 2-1.3 3.7-3.4 3.7-2 0-3.5-1.7-3.5-3.7l.1-.4C5.3 7.4 4 10.6 4 14a8 8 0 0 0 16 0c0-5.4-2.6-10.2-6.5-13.3zM11.7 19c-1.8 0-3.2-1.4-3.2-3.1 0-1.6 1-2.8 2.8-3.1 1.8-.4 3.6-1.2 4.6-2.6.4 1.3.6 2.6.6 4 0 2.6-2.1 4.8-4.8 4.8z',
   bolt: 'M7 2v11h3v9l7-12h-4l4-8z', download: 'M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z', upload: 'M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z',
@@ -236,9 +236,27 @@ let leaveGuard = null;
 DF.setLeaveGuard = fn => { leaveGuard = fn; };
 let lastHash = location.hash;
 window.addEventListener('hashchange', async () => {
-  if (leaveGuard && !(await leaveGuard())) { history.replaceState(null, '', lastHash); return; }
-  leaveGuard = null; lastHash = location.hash; render();
+  if (leaveGuard && !(await leaveGuard())) { history.replaceState(null, '', lastHash); backPop = false; return; }
+  leaveGuard = null; lastHash = location.hash;
+  const h = location.hash || '#/';
+  if (backPop) { backPop = false; navStack.pop(); if (navStack[navStack.length - 1] !== h) navStack.push(h); }
+  else if (navStack[navStack.length - 1] !== h) { navStack.push(h); if (navStack.length > 60) navStack.shift(); }
+  render();
 });
+// 3.15: the phone's own back (key or swipe gesture). Order: close a pop-up → close the menu → the page before → on the home page the app closes
+const navStack = [location.hash || '#/']; let backPop = false;
+const ROOTS = ['#', '#/', '#/dashboard', '#/home', '#/rf', '#/login', '#/setup'];
+DF.handleBack = () => {
+  try {
+    const ms = $$('.modal-bg');
+    if (ms.length) { const top = ms[ms.length - 1], x = top.querySelector('[data-close]'); if (x) x.click(); else top.remove(); return 'handled'; }
+    const sh = $('#shell'); if (sh && sh.classList.contains('open')) { sh.classList.remove('open'); return 'handled'; }
+    const h = location.hash || '#/', home = '#' + (S.me ? (DF.homeRoute ? DF.homeRoute() : '/dashboard') : '/login');
+    if (ROOTS.includes(h) || h === home) return 'exit'; // home page: the phone closes the app, as every app does
+    if (navStack.length >= 2) { backPop = true; location.hash = navStack[navStack.length - 2]; return 'handled'; }
+    navStack.length = 0; navStack.push(home); location.hash = home; return 'handled';
+  } catch (e) { return 'exit'; }
+};
 window.addEventListener('beforeunload', e => { if (leaveGuard && DF.Editor && DF.Editor.dirty) { e.preventDefault(); e.returnValue = ''; } });
 
 async function render() {
@@ -285,7 +303,7 @@ function shell(active) {
   }
   const items = [
     ['sec', 'Overview'], ['dashboard', 'Dashboard', 'dash', '/dashboard'],
-    ['sec', 'Reports'], ['ppm', 'PPM Reports', 'ppm', '/reports/ppm'], ['service', 'Service Reports', 'sign', '/reports/service'], ['emergency', 'Emergency Service', 'emergency', '/reports/emergency'],
+    ['sec', 'Reports'], ...(DF.NotDone && DF.NotDone.show() ? [['notdone', 'Not completed', 'clock', '/notdone']] : []), ['ppm', 'PPM Reports', 'ppm', '/reports/ppm'], ['service', 'Service Reports', 'sign', '/reports/service'], ['emergency', 'Emergency Service', 'emergency', '/reports/emergency'],
     ['installation', 'Installation', 'installation', '/reports/installation'], ['repair', 'Repair', 'repair', '/reports/repair'], ['all', 'All Reports', 'doc', '/reports/all'],
     ['sec', 'Operations'], ['equipment', 'Equipment & QR', 'qr', '/equipment'], ['sites', 'Clients & Sites', 'site', '/sites'], ...(window.DF_LOCAL ? [] : [['inbox', 'Inbox', 'inbox', '/inbox']]),
   ];
@@ -298,7 +316,7 @@ function shell(active) {
   if (adm.length) items.push(['sec', 'Admin Panel'], ...adm);
   if (DF.navExtra) items.push(...DF.navExtra()); // supervisor pages, notifications (open website)
   if (DF.navFirst) items.unshift(...DF.navFirst()); // Report File account: its pages first
-  $('#nav').innerHTML = items.map(i => i[0] === 'sec' ? `<div class="sec">${i[1]}</div>` : `<a href="#${i[3]}" class="${i[0] === active ? 'on' : ''}">${ic(i[2])}<span>${i[1]}</span>${i[0] === 'users' && S.pendingUsers ? `<span class="cnt">${S.pendingUsers}</span>` : ''}${i[0] === 'inbox' && S.unread ? `<span class="cnt">${S.unread}</span>` : ''}${i[4] ? `<span class="cnt">${i[4]}</span>` : ''}</a>`).join('');
+  $('#nav').innerHTML = items.map(i => i[0] === 'sec' ? `<div class="sec">${i[1]}</div>` : `<a href="#${i[3]}" class="${i[0] === active ? 'on' : ''}">${ic(i[2])}<span>${i[1]}</span>${i[0] === 'users' && S.pendingUsers ? `<span class="cnt">${S.pendingUsers}</span>` : ''}${i[0] === 'notdone' && DF.NotDone.count() ? `<span class="cnt" id="ndCnt">${DF.NotDone.count()}</span>` : ''}${i[0] === 'inbox' && S.unread ? `<span class="cnt">${S.unread}</span>` : ''}${i[4] ? `<span class="cnt">${i[4]}</span>` : ''}</a>`).join('');
   $('#shell').classList.remove('open');
   const u = $('#unread'); if (u) { u.textContent = S.unread || ''; u.classList.toggle('hidden', !S.unread); }
   renderNet(); if (DF.updateBell) DF.updateBell();
@@ -307,6 +325,7 @@ DF.shell = shell;
 
 // ------------------------------------------------------------------ start
 DF.start = async function () {
+  try { const gone = localStorage.getItem('dfs_gone'); if (gone) { localStorage.removeItem('dfs_gone'); setTimeout(() => toast(gone, 'err', 15000), 1500); } } catch {} // 3.15: account deleted by the administrator
   if (window.DF_CLOUD) {
     S.company = JSON.parse(localStorage.getItem('dfs_company') || 'null') || { name: 'Diamond Falcon for Safety', logo_url: 'img/logo.png' };
     let ok = false, why = '';
@@ -441,7 +460,7 @@ route('/dashboard', async ({ params }) => {
     <div class="page-h"><div><h1>Welcome, ${esc(S.me.name.split(' ')[0])}</h1><div class="sub">${esc(window.DF_LOCAL ? (S.me.job_title || "") : ROLE_LABEL[S.me.role])} · ${new Date().toLocaleDateString(window.DF_LANG === 'en' ? 'en-GB' : 'ar-u-nu-latn-ca-gregory', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div></div>
       <form class="row right ${window.DF_LOCAL ? 'hidden' : ''}" id="dfilter"><input class="inp" type="date" name="from" value="${esc(from)}" style="width:auto" title="From"><input class="inp" type="date" name="to" value="${esc(to)}" style="width:auto" title="To"><button class="btn">Filter</button>${from || to ? '<a class="btn ghost" href="#/dashboard">Clear</a>' : ''}</form></div>
     ${d.counts.pendingUsers || d.counts.resetRequests ? `<div class="alert warn row" style="margin-bottom:14px">${ic('users')}<span class="grow">${d.counts.pendingUsers ? `<b>${d.counts.pendingUsers}</b> employee registration(s) awaiting approval. ` : ''}${d.counts.resetRequests ? `<b>${d.counts.resetRequests}</b> password reset request(s).` : ''}</span><a class="btn sm" href="#/admin/users">Review</a></div>` : ''}
-    <div id="tmCont"></div>${can('reports.create') ? `<div class="tiles">
+    <div id="tmCont"></div><div id="ndHome"></div>${can('reports.create') ? `<div class="tiles">
       <a class="tile t-green" href="#/monthly">${ic('hist')}<b>Monthly Visit</b><small>Report from the site checklist</small></a>
       <a class="tile t-red" href="#/new/ppm">${ic('ppm')}<b>New PPM Inspection</b></a>
       <a class="tile t-navy" href="#/reports/ppm">${ic('doc')}<b>My Reports</b></a>
@@ -460,6 +479,7 @@ route('/dashboard', async ({ params }) => {
     </div>`;
   if (window.innerWidth < 960) $('#dgrid').style.gridTemplateColumns = '1fr';
   if (DF.Team && DF.Team.fillContinue) DF.Team.fillContinue($('#tmCont'), false);
+  if (DF.NotDone) DF.NotDone.fillHome($('#ndHome'), false);
   $('#dfilter').onsubmit = e => { e.preventDefault(); const f = new FormData(e.target); go(`/dashboard?from=${f.get('from')}&to=${f.get('to')}`); };
   if ($('#scanBtn')) $('#scanBtn').onclick = () => DF.Scanner.open(code => DF.equipmentLookup(code));
   if (params.get('def')) $('#defcard').scrollIntoView({ behavior: 'smooth' });

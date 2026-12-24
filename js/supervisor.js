@@ -171,7 +171,7 @@ DF.route('/sv/approvals', async () => {
 DF.route('/sv/users', async () => {
   if (!needSup()) return; DF.shell('sv_users');
   $('#page').innerHTML = `<div class="empty"><span class="spin"></span></div>`;
-  let people, sups, filers = [], team = [], teamErr = null; try { [people, sups, filers, team] = await Promise.all([C().sv.people(), C().sv.supervisors(), C().rf.filers().catch(() => []), C().team.access().catch(e => { teamErr = e; return []; })]); filerCount = filers.length; } catch (e) { $('#page').innerHTML = `<div class="empty">${esc(errText(e))}</div>`; return; }
+  let people, sups, filers = [], team = [], teamErr = null, gone = []; try { [people, sups, filers, team, gone] = await Promise.all([C().sv.people(), C().sv.supervisors(), C().rf.filers().catch(() => []), C().team.access().catch(e => { teamErr = e; return []; }), C().sv.deletedList ? C().sv.deletedList() : []]); filerCount = filers.length; people = people.filter(p => !gone.some(g => g.uid === p.uid)); } catch (e) { $('#page').innerHTML = `<div class="empty">${esc(errText(e))}</div>`; return; }
   const tOf = p => team.find(t => t.uid === p.uid);
   const supOf = p => sups.find(s => s.uid === p.uid) || ((p.email || '').toLowerCase() === sups[0].email ? sups[0] : null);
   $('#page').innerHTML = `<div class="page-h"><div><h1>All users</h1><div class="sub">${people.length} account(s). An account appears here after its first sign-in with the updated app or website.</div></div></div>
@@ -183,12 +183,33 @@ DF.route('/sv/users', async () => {
       <td>${s ? '<span class="xs muted">–</span>' : `<label class="row nowrap" style="gap:6px"><input type="checkbox" data-rf="${esc(p.uid)}" ${filers.some(f => f.uid === p.uid) ? 'checked' : ''}> <span class="small">yes</span></label>`}</td>
       <td>${s ? '<span class="badge approved">admin</span>' : filers.some(f => f.uid === p.uid) ? '<span class="xs muted">– reports only</span>' : tOf(p) ? `<button class="btn sm ok" data-tm="${esc(p.uid)}" data-on="0">✓ ${L('Team checklists', 'قوائم الفريق')}</button>` : `<button class="btn sm" data-tm="${esc(p.uid)}" data-on="1">${L('Give access', 'منح الصلاحية')}</button>`}${!s && !tOf(p) && p.created && waitDays(p.created) < 7 ? ' <span class="badge submitted">New</span>' : ''}</td>
       <td>${s ? '' : `<label class="row nowrap" style="gap:6px"><input type="checkbox" data-sm="${esc(p.uid)}" ${!(tOf(p) && tOf(p).simple === false) ? 'checked' : ''} ${tOf(p) ? '' : 'disabled title="Give team access first"'}> <span class="small">on</span></label>`}</td>
-      <td><button class="btn sm" data-u="${esc(p.uid)}">${ic('doc')} Reports</button></td></tr>`; }).join('')}</tbody></table></div></div>
+      <td class="nowrap"><button class="btn sm" data-u="${esc(p.uid)}">${ic('doc')} Reports</button>${(s && s.main) || p.uid === S.me.id ? '' : ` <button class="btn sm danger" data-del="${esc(p.uid)}">${ic('trash')} ${L('Delete account', 'حذف الحساب')}</button>`}</td></tr>`; }).join('')}</tbody></table></div></div>
+    ${gone.length ? `<details class="card" style="margin-top:10px;padding:10px 14px"><summary class="small"><b>${L('Deleted accounts', 'الحسابات المحذوفة')} (${gone.length})</b></summary><div class="small" style="margin-top:6px">${gone.map(g => `<div>${esc(g.name || '')} · <span class="muted">${esc(g.email || '')}</span> · ${L('deleted', 'حُذف')} ${esc(fmtDate(g.at, true))} ${L('by', 'بواسطة')} ${esc(g.by || '')} · ${L('reports', 'التقارير')}: ${g.reports === 'deleted' ? L('deleted', 'حُذفت') : L('kept', 'محفوظة')}</div>`).join('')}<div class="muted" style="margin-top:4px">${L('The same email can make a new account; it starts empty.', 'يمكن إنشاء حساب جديد بنفس البريد؛ يبدأ فارغاً.')}</div></div></details>` : ''}
     <div class="small muted" style="margin-top:8px">Report File: view, download, print and share every submitted report, and tick “Printed – hard copy saved” / “Sent to client”. Cannot edit, approve or delete. For the accountant (Mr. Kamal).</div>
     <div class="small muted" style="margin-top:4px">Team checklists: anyone can open an account, but sees only his own work until you give access. With access he sees all company sites and checklists, makes reports on them, and everything he makes is shared with the team at once. Removing it hides the company sites again; his reports stay.</div>
     ${teamErr ? `<div class="alert err" style="margin-top:8px">${L('Team checklists need the database rules 3.14 – publish them in Firebase (see the instructions).', 'قوائم الفريق تحتاج قواعد قاعدة البيانات 3.14 – انشرها في Firebase (راجع التعليمات).')}</div>` : ''}`;
   $('#page').insertAdjacentHTML('afterbegin', DF.rfReminder());
   $$('[data-u]').forEach(b => b.onclick = () => DF.go('/sv/user/' + b.dataset.u));
+  // 3.15: delete an account (the same email can make a new account afterwards)
+  $$('[data-del]').forEach(b => b.onclick = async () => { const p = people.find(x => x.uid === b.dataset.del); if (!p) return;
+    let reps = []; try { reps = await C().sv.reports(p.uid); } catch {} const open = reps.filter(r => r.status === 'draft').length;
+    const m = modal({ title: `${L('Delete the account of', 'حذف حساب')} ${esc(p.name || p.email)}?`, body: `<div class="small"><div class="muted">${esc(p.email || '')} · ${reps.length} ${L('report(s)', 'تقرير')} · ${open} ${L('not completed', 'غير مكتمل')}${tOf(p) ? ' · ' + L('team access', 'صلاحية الفريق') : ''}</div>
+      <div style="margin-top:10px"><b>${L('His reports', 'تقاريره')}</b></div>
+      <label class="row" style="gap:6px;margin-top:4px"><input type="radio" name="dk" value="keep" checked> ${L('Keep his reports (submitted reports stay in the Report Library, with his name)', 'الاحتفاظ بتقاريره (تبقى التقارير المرسلة في مكتبة التقارير باسمه)')} <span class="badge approved">${L('recommended', 'مقترح')}</span></label>
+      <label class="row" style="gap:6px;margin-top:4px"><input type="radio" name="dk" value="del"> ${L('Delete all his reports (they go to the deleted list)', 'حذف كل تقاريره')}</label>
+      <div style="margin-top:10px"><b>${L('His unfinished reports', 'تقاريره غير المكتملة')} (${open})</b></div>
+      <label class="row" style="gap:6px;margin-top:4px"><input type="radio" name="dd" value="keep" checked> ${L('Keep (you see them in Not completed → All technicians)', 'الاحتفاظ (تراها في غير مكتمل ← كل الفنيين)')}</label>
+      <label class="row" style="gap:6px;margin-top:4px"><input type="radio" name="dd" value="del"> ${L('Delete (Recycle bin, 30 days)', 'حذف (سلة المحذوفات 30 يوماً)')}</label>
+      <div class="alert err" style="margin-top:10px">${L('His sign-in is removed and he is signed out at once. This cannot be undone. He can create a new account with the same email; it starts empty.', 'يُحذف تسجيل دخوله ويُسجَّل خروجه فوراً. لا يمكن التراجع. يمكنه إنشاء حساب جديد بنفس البريد ويبدأ فارغاً.')}</div>
+      <label class="fld" style="margin-top:8px"><span>${L('Type DELETE to confirm', 'اكتب DELETE للتأكيد')}</span><input class="inp" id="dkTxt" autocomplete="off" style="max-width:180px"></label></div>`,
+      foot: `<button class="btn" data-close>${L('Cancel', 'إلغاء')}</button><button class="btn primary" id="dkGo" disabled>${L('Delete account', 'حذف الحساب')}</button>` });
+    const go = m.el.querySelector('#dkGo'), tx = m.el.querySelector('#dkTxt'); tx.oninput = () => { go.disabled = tx.value.trim().toUpperCase() !== 'DELETE'; };
+    go.onclick = async () => { go.disabled = true; go.innerHTML = '<span class="spin"></span>';
+      const keep = m.el.querySelector('[name=dk]:checked').value === 'keep', keepDrafts = m.el.querySelector('[name=dd]:checked').value === 'keep';
+      try { const r = await C().sv.deleteAccount(p, { keep, keepDrafts }); m.close();
+        toast(L(`Account deleted – ${p.name || p.email}` + (r.removed ? ` (${r.removed} report(s) removed)` : ''), `تم حذف الحساب – ${p.name || p.email}`)); DF.render(); }
+      catch (e) { go.disabled = false; go.textContent = L('Delete account', 'حذف الحساب'); toast(errText(e), 'err'); } };
+  });
   $$('[data-tm]').forEach(b => b.onclick = async () => { const p = people.find(x => x.uid === b.dataset.tm); const on = b.dataset.on === '1';
     const nSites = (S.sites || []).filter(x => x.team).length;
     if (!(await confirmDlg(on ? `Give <b>${esc(p.name)}</b> access to <b>team checklists</b>?<br><br>He will see <b>all ${nSites} company site(s)</b> and their checklists and can make reports on them. His own sites and checklists join the team, and everything he makes from now on is shared at once.` : `Remove team checklist access from <b>${esc(p.name)}</b>? The company sites are hidden from him at once (also in an app that is open). The reports he already made stay.`, { ok: on ? 'Give access' : 'Remove access', danger: !on }))) return;

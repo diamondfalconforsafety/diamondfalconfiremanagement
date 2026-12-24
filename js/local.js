@@ -183,7 +183,12 @@ DF.Local = {
     // a generated Emergency / Installation / Repair report opened again for correction by its maker
     if (M(/^\/api\/reports\/(\d+)\/correct$/)) { const r = mem.reports.get(+m[1]); if (!r || r.deleted) err('Report not found', 404); if (r.type === 'ppm' || r.status !== 'submitted') err('Only a generated report can be corrected');
       const n = { ...r, correcting: true, updated_at: nowSql() }; await put('reports', n); await this.snapshot(n, 'correcting', clean((body || {}).note)); return this.getReport(n.id); }
-    if (M(/^\/api\/reports\/(\d+)$/)) { const id = +m[1]; if (method === 'GET') return this.getReport(id, { light: q.light === '1' }); if (method === 'PUT') return this.updateReport(id, body); if (method === 'DELETE') { if (CLOUD && !this.me().perms.includes('reports.delete')) err('Only the administrator can delete reports', 403); const r = mem.reports.get(id); if (r.status === 'approved' && !this.me().perms.includes('reports.approve')) err('An approved report is locked and cannot be deleted'); if (CLOUD && window.DF_OPEN && r.status === 'submitted' && !(DF.Cloud && DF.Cloud.sup)) err('A submitted report can only be deleted by the administrator'); await put('reports', { ...r, deleted: 1 }); if (CLOUD && window.DF_OPEN && r.status === 'submitted') DF.Cloud.unqueue(id); this.log('delete_report', 'report', id, r.report_no); return { ok: true }; } }
+    if (p === '/api/notdone') return this.notDone();          // 3.15: unfinished reports (mine + team reports I joined)
+    if (p === '/api/notdone/bin') return this.notDoneBin();   // 3.15: unfinished reports I deleted in the last 30 days
+    if (M(/^\/api\/reports\/(\d+)\/restore$/) && method === 'POST') { const r = mem.reports.get(+m[1]); if (!r || r._own || r._t) err('Not found', 404);
+      await put('reports', { ...r, deleted: 0, deleted_at: null, deleted_by: null, updated_at: nowSql() }); this.log('restore_report', 'report', r.id, r.report_no); return { ok: true }; }
+    if (M(/^\/api\/reports\/(\d+)$/)) { const id = +m[1]; if (method === 'GET') return this.getReport(id, { light: q.light === '1' }); if (method === 'PUT') return this.updateReport(id, body); if (method === 'DELETE') { const r = mem.reports.get(id); if (!r) err('Not found', 404); const ownDraft = r.status === 'draft' && !r._own && !r._t && r.type !== 'checklist';
+      if (CLOUD && !ownDraft && !this.me().perms.includes('reports.delete')) err('Only the administrator can delete reports', 403); if (r._own) err('Only the lead can delete a team report', 403); if (r.status === 'approved' && !this.me().perms.includes('reports.approve')) err('An approved report is locked and cannot be deleted'); if (CLOUD && window.DF_OPEN && r.status === 'submitted' && !(DF.Cloud && DF.Cloud.sup)) err('A submitted report can only be deleted by the administrator'); await put('reports', { ...r, deleted: 1, deleted_at: nowSql(), deleted_by: this.me().name || '' }); if (CLOUD && window.DF_OPEN && r.status === 'submitted') DF.Cloud.unqueue(id); this.log('delete_report', 'report', id, r.report_no); return { ok: true }; } }
     if (M(/^\/api\/attachments\/(\d+)$/)) { const a = mem.attachments.get(+m[1]); if (!a) err('Not found', 404); if (method === 'PUT') { await put('attachments', { ...a, description: clean(body.description) }); return { ok: true }; } if (method === 'DELETE') { await del('attachments', a.id); await delBlob(a.id, !!a._t); return { ok: true }; } }
     if (p === '/api/dashboard') return this.dashboard(q);
     if (p === '/api/activity') { const s = (q.q || '').toLowerCase(); return all('activity').filter(a => (!s || (a.action + ' ' + (a.details || '')).toLowerCase().includes(s)) && (!q.from || a.created_at.slice(0, 10) >= q.from) && (!q.to || a.created_at.slice(0, 10) <= q.to)).sort((a, b) => b.id - a.id).slice(0, 500); }
@@ -379,6 +384,26 @@ DF.Local = {
       const a = { id: aid, report_id: id, equipment_code: fd.get('equipment_code') || null, section_key: fd.get('section_key') || null, row_key: fd.get('row_key') || null, filename: f.name, original_name: f.name, mime: f.type || 'image/jpeg', size: f.size, description: fd.get('description') || null, created_at: nowSql(), ...(team ? { team_uids: team, by: this.me().name, _t: 1 } : {}) };
       await put('attachments', a); urls.set(aid, URL.createObjectURL(f)); out.push({ ...a, url: urls.get(aid) }); }
     return out;
+  },
+  // 3.15: "Not completed" – every report started and not yet submitted, with how far it is
+  progressOf(r) { let n = 0, d = 0;
+    for (const sec of r.sections || []) { const t = DF.tpl ? DF.tpl(sec.template) : null; const cols = ((t && t.columns) || []).filter(c => c.type === 'check').map(c => c.key);
+      for (const row of sec.rows || []) { n++; if (cols.length ? cols.some(k => row[k]) : Object.values(row).some(v => v === 'OK' || v === 'NO' || v === 'NA')) d++; } }
+    return n ? Math.round(d / n * 100) : 0; },
+  notDoneRow(r) { const site = mem.sites.get(r.site_id) || {}; const t = r.team || null; const me = myUid();
+    return { id: r.id, report_no: r.report_no, type: r.type, title: r.title, status: r.status, site_name: site.name || r.site_name || '', site_name_ar: site.name_ar || r.site_name_ar || '',
+      created_at: r.created_at, updated_at: r.updated_at, inspection_date: r.inspection_date, created_by_name: r.created_by_name || '', progress: this.progressOf(r),
+      team: t ? { lead: t.lead_name || '', members: (t.members || []).map(x => x.name), lead_me: !r._own } : null, mine: !r._own,
+      finished: !!(t && t.done && t.done[me]), deleted_at: r.deleted_at || null }; },
+  notDone() {
+    const me = myUid();
+    return all('reports').filter(r => !r.deleted && r.type !== 'checklist' && r.status === 'draft' && !(r._own && r.team && r.team.done && r.team.done[me]))
+      .map(r => this.notDoneRow(r)).sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+  },
+  notDoneBin() {
+    const limit = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 19).replace('T', ' ');
+    return all('reports').filter(r => r.deleted && r.status === 'draft' && r.type !== 'checklist' && !r._own && (r.deleted_at || '') >= limit)
+      .map(r => this.notDoneRow(r)).sort((a, b) => (b.deleted_at || '').localeCompare(a.deleted_at || ''));
   },
   listReports(q) {
     const s = (q.q || '').toLowerCase();

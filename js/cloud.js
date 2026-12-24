@@ -131,7 +131,7 @@ const C = DF.Cloud = {
           return;
         }
         if (first) { first = false; clearTimeout(t); res(); } else if (DF.onCloudChange) DF.onCloudChange(c);
-      }, e => { if (first) { first = false; rej(e); } else console.warn(c, e); });
+      }, e => { if (first) { first = false; rej(e); } else { console.warn(c, e); if (/permission/i.test(String(e && (e.code || e.message)))) C.checkGone(); } });
     })));
     await teamReady;
     member = mem.members.get(user.uid);
@@ -160,19 +160,38 @@ const C = DF.Cloud = {
     if (C.sup && !C.rulesOld && !C.tInfo) db.collection('team').doc(user.uid).set({ uid: user.uid, email: user.email || '', name: C.me().name, sup: true, added_at: nowSql() }).catch(() => {});
   },
   // live copies of the company's team data (only with checklist access), my invitations and the team reports I joined
+  // 3.15: this account was deleted by the administrator (or the database refuses it): sign out with a message
+  gone(sure) { if (C._gone) return; C._gone = true;
+    try { localStorage.setItem('dfs_gone', sure ? 'Your account was deleted by the administrator. You can create a new account with the same email. · تم حذف حسابك من قبل المدير. يمكنك إنشاء حساب جديد بنفس البريد.'
+      : 'You are signed out: your account was deleted by the administrator, or your sign-in has ended. Sign in again or create a new account. · تم تسجيل خروجك: حُذف حسابك من قبل المدير أو انتهت جلستك.'); } catch {}
+    firebase.auth().signOut().finally(() => location.reload()); },
+  // 3.15: ask the database directly whether the administrator deleted this account (the live listener can miss it)
+  checkGone() { const u = firebase.auth().currentUser; if (!u || C._gone || C._gChk || !navigator.onLine) return Promise.resolve(); C._gChk = true;
+    const cfg = C.config(), pid = firebase.app().options.projectId;
+    const base = cfg.emulator ? 'http://' + cfg.emulator + ':8080' : 'https://firestore.googleapis.com';
+    return u.getIdToken().then(t => fetch(base + '/v1/projects/' + pid + '/databases/(default)/documents/deleted/' + u.uid, { headers: { Authorization: 'Bearer ' + t } })
+      .then(r => { if (r.status === 200) C.gone(true); }),
+      e => { if (/user-not-found|user-disabled|user-token-expired|invalid-user-token/.test(String(e && e.code))) C.gone(false); })
+      .catch(() => {}).finally(() => { C._gChk = false; }); },
   watchTeam() {
     const tw = [];
     const live = (q, onDocs, label) => new Promise(res => { let first = true; const t = setTimeout(() => { if (first) { first = false; res(); } }, 12000);
       const off = q.onSnapshot(snap => { onDocs(snap); if (first) { first = false; clearTimeout(t); res(); } else if (DF.onCloudChange) DF.onCloudChange(label); },
-        e => { console.warn('team', label, e); if (/permission/i.test(String(e && (e.code || e.message))) && label !== 'inbox') { if (label === 'sites') { C.tAccess = false; C.teamErr = e; } } if (first) { first = false; clearTimeout(t); res(); } });
+        e => { console.warn('team', label, e); if (/permission/i.test(String(e && (e.code || e.message)))) C.checkGone(); if (/permission/i.test(String(e && (e.code || e.message))) && label !== 'inbox') { if (label === 'sites') { C.tAccess = false; C.teamErr = e; } } if (first) { first = false; clearTimeout(t); res(); } });
       C._offs.push(off); });
     C._offs = C._offs || [];
+    // 3.15: the administrator deleted this account – sign out at once (the database already refuses it)
+    if (C._goneOff) { try { C._goneOff(); } catch {} } // kept apart from the team listeners: removing team access must not stop it
+    try { C._goneOff = (db.collection('deleted').doc(user.uid).onSnapshot(d => { if (d.exists && !d.metadata.hasPendingWrites) C.gone(true); }, () => C.checkGone())); } catch {}
+    if (!C._gTimer) { C._gTimer = setInterval(() => C.checkGone(), 60000);
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') C.checkGone(); });
+      window.addEventListener('online', () => C.checkGone()); }
     // access given or removed by the administrator while the app is open: applied at once
     if (!C.rulesOld && !C.sup) { const off = db.collection('team').doc(user.uid).onSnapshot(d => {
         if (d.metadata.fromCache) return; C.tInfo = d.exists ? d.data() : null;
         if (!d.exists && C.tAccess) C.revokeTeam();
         else if (d.exists && !C.tAccess) { C.tAccess = true; if (DF.toast) DF.toast(window.DF_LANG !== 'en' ? 'تم منحك صلاحية قوائم الفريق – جاري التحميل…' : 'You now have team checklist access – loading the company sites…', 'ok', 5000); setTimeout(() => { if (!(DF.Editor && DF.Editor.dirty)) location.reload(); }, 2500); }
-      }, () => {}); C._selfOff = off; }
+      }, () => C.checkGone()); C._selfOff = off; }
     if (C.tAccess) for (const [c, tc] of [['sites', 'tsites'], ['clients', 'tclients'], ['reports', 'tchecklists']]) tw.push(live(db.collection(tc), snap => snap.docChanges().forEach(ch => { const id = idOf(ch.doc.id); if (ch.type === 'removed') { if ((mem[c].get(id) || {})._t) mem[c].delete(id); } else mem[c].set(id, { ...(c === 'reports' ? withMine(id, ch.doc.data()) : ch.doc.data()), _t: 1 }); }), c));
     if (!C.rulesOld) {
       tw.push(live(db.collection('tatt').where('team_uids', 'array-contains', user.uid), snap => snap.docChanges().forEach(ch => { const id = idOf(ch.doc.id); if (ch.type === 'removed') mem.attachments.delete(id); else mem.attachments.set(id, { ...ch.doc.data(), _t: 1 }); }), 'attachments'));
@@ -182,7 +201,7 @@ const C = DF.Cloud = {
   },
   // the administrator removed my team access: the company's sites, clients and checklists disappear from this phone at once
   revokeTeam() {
-    C.tAccess = false; (C._offs || []).forEach(f => { try { f(); } catch {} }); C._offs = [];
+    C.checkGone(); C.tAccess = false; (C._offs || []).forEach(f => { try { f(); } catch {} }); C._offs = [];
     for (const c of ['sites', 'clients', 'reports', 'attachments']) for (const [id, o] of [...mem[c].entries()]) if (o && o._t) mem[c].delete(id);
     if (DF.toast) DF.toast(window.DF_LANG !== 'en' ? 'أزال المدير صلاحية قوائم الفريق – مواقع الشركة لم تعد ظاهرة' : 'The administrator removed your team checklist access – the company sites are hidden', 'warn', 8000);
     if (DF.loadRef) DF.loadRef(true).then(() => { if (!(DF.Editor && DF.Editor.dirty)) DF.render(); }).catch(() => {});
@@ -309,6 +328,41 @@ const C = DF.Cloud = {
     async people() { const s = await db.collection('people').get(); return s.docs.map(d => d.data()).sort((a, b) => (a.name || '').localeCompare(b.name || '')); },
     async supervisors() { const s = await db.collection('supervisors').get(); return [{ uid: '-', email: SUP_EMAIL, name: 'Main administrator', main: true }, ...s.docs.map(d => d.data())]; },
     async setSupervisor(p, on) { const ref = db.collection('supervisors').doc(p.uid); if (on) await ref.set({ uid: p.uid, email: p.email || '', name: p.name || '', added_by: C.me().name, added_at: nowSql() }); else await ref.delete(); },
+    // 3.15: the administrator deletes a person's account. The sign-in is removed by the email-code helper (it holds the company key);
+    // then the account is listed as deleted (the database locks it out at once) and its access is taken away.
+    async deleteAccount(p, opt = {}) {
+      if (!p || !p.uid || p.uid === user.uid) throw new Error('You cannot delete your own account');
+      if ((p.email || '').toLowerCase() === SUP_EMAIL) throw new Error('The main administrator cannot be deleted');
+      const at = new Date().toISOString().slice(0, 19).replace('T', ' ');
+      const why = { not_admin: 'Only the administrator can delete accounts', main_admin: 'The main administrator cannot be deleted', not_yourself: 'You cannot delete your own account',
+        not_signed_in: 'Please sign in again', missing: 'Missing data' };
+      // 1) remove the sign-in first (email-code helper): if that fails, nothing at all has changed and he keeps working
+      let r = null;
+      try { const idToken = await user.getIdToken(true); r = await C.otp('deleteUser', { idToken, uid: p.uid }); } catch (e) { r = { ok: false, error: 'network', message: e.message }; }
+      if (!r || (!r.ok && r.error !== 'no_such_account'))
+        throw new Error((r && why[r.error]) || (r && r.error === 'network' ? 'No internet – the account was not deleted. Try again.' : 'The account could not be deleted' + (r && r.error === 'server' ? ' – the email-code helper needs the 3.15 update' : '') + '. Nothing was changed; try again.'));
+      // 2) mark the account deleted: the database refuses his old sign-in at once and his open app signs out with a message
+      const b = db.batch();
+      b.set(db.collection('deleted').doc(p.uid), { uid: p.uid, email: p.email || '', name: p.name || '', at, by: C.me().name || '', reports: opt.keep === false ? 'deleted' : 'kept' });
+      b.delete(db.collection('team').doc(p.uid)); b.delete(db.collection('filers').doc(p.uid)); b.delete(db.collection('supervisors').doc(p.uid));
+      try { await b.commit(); } catch (e) { throw new Error('His sign-in was removed, but the last step needs internet. Press Delete account again to finish.'); }
+      const reps = (await C.sv.ucol(p.uid, 'reports').get()).docs.map(d => d.data()).filter(x => !x.deleted && x.type !== 'checklist');
+      const drop = reps.filter(x => opt.keep === false || (opt.keepDrafts === false && x.status === 'draft'));
+      for (const x of drop) await C.sv.remove(p.uid, x.id).catch(e => console.warn('remove', x.id, e));
+      return { removed: drop.length, kept: reps.length - drop.length };
+    },
+    async deletedList() { try { const s = await db.collection('deleted').get(); return s.docs.map(d => d.data()).sort((a, b) => (b.at || '').localeCompare(a.at || '')); } catch { return []; } },
+    // 3.15: every unfinished report of the company (administrator), and the ones deleted in the last 30 days
+    async allDrafts(people) {
+      const out = [], bin = [], limit = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 19).replace('T', ' ');
+      await Promise.all(people.map(async p => { try {
+        const s = await C.sv.ucol(p.uid, 'reports').where('status', '==', 'draft').get();
+        for (const d of s.docs) { const r = d.data(); if (r.type === 'checklist') continue; const row = { ...r, _uid: p.uid, _who: p.name || p.email || '' };
+          if (!r.deleted) out.push(row); else if ((r.deleted_at || r.updated_at || '') >= limit) bin.push(row); }
+      } catch (e) { console.warn('drafts', p.uid, e); } }));
+      return { open: out.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')), bin: bin.sort((a, b) => (b.deleted_at || b.updated_at || '').localeCompare(a.deleted_at || a.updated_at || '')) };
+    },
+    async restore(uid, id) { await C.sv.ucol(uid, 'reports').doc(String(id)).update({ deleted: 0, deleted_by: '', updated_at: new Date().toISOString().slice(0, 19).replace('T', ' ') }); },
     // administrator removes a report from the library (kept in the database, marked deleted)
     async remove(uid, id) { await C.sv.ucol(uid, 'reports').doc(String(id)).update({ deleted: 1, deleted_by: (user && user.email) || '', updated_at: new Date().toISOString().slice(0, 19).replace('T', ' ') }); },
     async reports(uid) { const s = await C.sv.ucol(uid, 'reports').get(); return s.docs.map(d => d.data()).filter(r => !r.deleted && r.type !== 'checklist').sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')); },
