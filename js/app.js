@@ -385,6 +385,7 @@ function bindForm(form, fn) {
 const fld = (name, label, type = 'text', extra = '') => `<div class="field"><label class="f">${label}</label><input class="inp" name="${name}" type="${type}" ${extra}></div>`;
 
 route('/login', () => {
+  if (window.DF_OPEN && !S.me && DF.cloudLogin) return DF.cloudLogin(); // 3.16: online version – its own sign-in page (no loop with /setup)
   if (S.me || window.DF_LOCAL) return go(S.me ? (DF.homeRoute ? DF.homeRoute() : '/dashboard') : '/setup');
   authPage('Sign in to your account', `<form class="stack"><div class="msg"></div>${fld('email', 'Email', 'email', 'required autocomplete="username"')}${fld('password', 'Password', 'password', 'required autocomplete="current-password"')}
     <button class="btn primary block lg" type="submit">Login</button>
@@ -395,6 +396,7 @@ route('/login', () => {
 }, { public: true });
 
 route('/register', () => {
+  if (window.DF_OPEN && !S.me && DF.cloudLogin) return DF.cloudLogin();
   authPage('Employee Registration', `<form class="stack"><div class="msg"></div>${fld('name', 'Full name *', 'text', 'required')}${fld('email', 'Work email *', 'email', 'required')}
     <div class="grid g2">${fld('phone', 'Mobile number', 'tel')}${fld('employee_no', 'Employee ID')}</div>${fld('job_title', 'Job title (e.g. Technician)')}
     ${fld('password', 'Password *', 'password', 'required minlength="8" autocomplete="new-password"')}<div class="hint small muted">At least 8 characters with letters and numbers.</div>
@@ -419,6 +421,7 @@ route('/reset', ({ params }) => {
 }, { public: true });
 
 route('/setup', async () => {
+  if (window.DF_OPEN && !S.me && DF.cloudLogin) return DF.cloudLogin();
   const st = await api('GET', '/api/setup/status'); if (!st.needsSetup) return go('/login');
   if (window.DF_LOCAL && !localStorage.getItem('dfs_lang_chosen')) {
     authPage('اختر اللغة · Choose language', `<div class="stack"><button class="btn primary block lg no-tr" id="lAr" style="font-size:1.3rem;min-height:64px">العربية</button><button class="btn navy block lg no-tr" id="lEn" style="font-size:1.3rem;min-height:64px">English</button></div>`);
@@ -792,7 +795,7 @@ async function offerPhoneMove() {
 
 // Open website: sign in, or create your own account (each account has its own workspace)
 function openLogin(why) {
-  const tab = (location.hash.includes('signup') ? 'up' : 'in');
+  const tab = (/signup|register/.test(location.hash) ? 'up' : 'in');
   authPage('Diamond Falcon Fire Management', `${why ? `<div class="alert err">${esc(why)}</div>` : ''}
     <div class="seg-tabs row" style="gap:6px;margin-bottom:12px"><button class="btn grow ${tab === 'in' ? 'primary' : ''}" id="tIn" type="button">${ic('user')} Sign in</button><button class="btn grow ${tab === 'up' ? 'primary' : ''}" id="tUp" type="button">${ic('plus')} Create account</button></div>
     <form id="liF" class="stack ${tab === 'in' ? '' : 'hidden'}"><div class="msg"></div>
