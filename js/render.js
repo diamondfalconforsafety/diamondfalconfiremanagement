@@ -82,8 +82,9 @@ function simpleHtml(rep, company, photoSrc, repNo) {
     ${photos.length && photoSrc ? `<div class="sec-title new-page">PHOTO RECORD</div><div class="ph-grid">${photos.map(a => `<figure><img src="${photoSrc(a)}" loading="lazy" alt=""><figcaption>${esc(a.description || '')}</figcaption></figure>`).join('')}</div>` : ''}</div>`;
 }
 // the Service / Work Completion page on screen: a simple report is itself that page; a PPM shows its automatic Service Report (no photos, as in its PDF)
-R.serviceHtml = (rep, company, photoSrc) => DF.isSimple && DF.isSimple(rep) ? simpleHtml(rep, company, photoSrc) : simpleHtml(rep, company, null, `${R.serviceNo(rep)}   (${R.reportWord(rep)} ${DF.repNo(rep)})`);
+R.serviceHtml = (rep, company, photoSrc) => rep.type === 'service' ? simpleHtml(rep, company, null, DF.repNo(rep)) : DF.isSimple && DF.isSimple(rep) ? simpleHtml(rep, company, photoSrc) : simpleHtml(rep, company, null, `${R.serviceNo(rep)}   (${R.reportWord(rep)} ${DF.repNo(rep)})`);
 R.html = function (rep, company, photoSrc) {
+  if (rep.type === 'service') return simpleHtml(rep, company, null, DF.repNo(rep)); // 3.16: a Service Report on its own (no checklist)
   if (DF.isSimple && DF.isSimple(rep)) return simpleHtml(rep, company, photoSrc);
   const c = company; const land = false;
   const ck = v => v === 'OK' ? '<td class="c ok">OK</td>' : v === 'NO' ? '<td class="c no">NO</td>' : v === 'N/A' ? '<td class="c na">N/A</td>' : '<td class="c"></td>';
@@ -179,7 +180,7 @@ async function imgData(url, maxPx) {
   return { data: c.toDataURL(png ? 'image/png' : 'image/jpeg', 0.85), w: c.width, h: c.height, fmt: png ? 'PNG' : 'JPEG' };
 }
 R.buildPdf = async function (rep, company, photoUrl) {
-  if (DF.isSimple && DF.isSimple(rep)) return R.buildServicePdf(rep, company, photoUrl);
+  if ((DF.isSimple && DF.isSimple(rep)) || rep.type === 'service') return R.buildServicePdf(rep, company, photoUrl);
   const T = v => String(v == null ? '' : v).replace(/\u00b7/g, '|');
   await DF.loadPdfLibs();
   const { jsPDF } = window.jspdf; const land = false; const CL = rep.type === 'checklist'; const ppm = rep.type === 'ppm' || CL; // portrait A4 prints correctly on every phone and printer
@@ -346,8 +347,8 @@ R.SERVICE_SYSTEMS = [['fire_alarm', 'FIRE ALARM SYSTEM', 'نظام الإنذا�
   ['hose', 'HOSE REELS / LANDING VALVES', 'بكرات الخراطيم'], ['emergency', 'EMERGENCY LIGHTS', 'إنارة الطوارئ'], ['other', 'OTHER', 'أخرى']];
 R.SERVICE_ACTIVITIES = [['emergency', 'EMERGENCY', 'طارئة'], ['test', 'TEST', 'اختبار'], ['inspection', 'INSPECTION', 'فحص'], ['installation', 'INSTALLATION', 'تركيب'], ['ppm', 'PPM', 'دورية'], ['repair', 'REPAIR', 'إصلاح']];
 // PPM visit: DF-PPM-2026-0001 → DF-SR-2026-0001; other visits keep their type so numbers never repeat: DF-ESR-2026-0001 → DF-SR-ESR-2026-0001
-R.serviceNo = rep => { if (DF.isSimple && DF.isSimple(rep)) return DF.repNo(rep) || 'SR'; const no = String(DF.repNo(rep) || ''); if (!no) return 'SR'; if (rep.type === 'ppm' || /-PPM-/i.test(no)) return no.replace(/-PPM-/i, '-SR-'); const m = no.match(/^([^-]+)-([A-Za-z]+)-(.+)$/); return m ? `${m[1]}-SR-${m[2]}-${m[3]}` : no + '-SR'; };
-R.reportWord = rep => ({ ppm: 'PPM report', emergency: 'Emergency report', installation: 'Installation report', repair: 'Repair report' })[rep.type] || 'Report';
+R.serviceNo = rep => { if ((DF.isSimple && DF.isSimple(rep)) || rep.type === 'service') return DF.repNo(rep) || 'SR'; const no = String(DF.repNo(rep) || ''); if (!no) return 'SR'; if (rep.type === 'ppm' || /-PPM-/i.test(no)) return no.replace(/-PPM-/i, '-SR-'); const m = no.match(/^([^-]+)-([A-Za-z]+)-(.+)$/); return m ? `${m[1]}-SR-${m[2]}-${m[3]}` : no + '-SR'; };
+R.reportWord = rep => ({ service: 'Service report', ppm: 'PPM report', emergency: 'Emergency report', installation: 'Installation report', repair: 'Repair report' })[rep.type] || 'Report';
 async function arabicFont(doc) {
   const AR = /[؀-ۿ]/;
   const b64 = async u => { const buf = new Uint8Array(await (await fetch(u)).arrayBuffer()); let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000)); return btoa(s); };
@@ -379,7 +380,7 @@ R.buildServicePdf = async function (rep, company, photoUrl) {
   doc.setDrawColor(150, 158, 175);
   // details: English label | value | Arabic label
   const rows = [['CUSTOMER NAME', sv.customer, 'اسم العميل'], ['SITE NAME', sv.site, 'اسم الموقع'], ['LOCATION', sv.location, 'موقع الزيارة'], ['DATE', fmtDate(sv.date), 'التاريخ'],
-    ['VISIT PERIOD', [sv.time_in, sv.time_out].filter(Boolean).join('  to  '), 'وقت الزيارة'], ['REPORT NO.', SIMPLE ? DF.repNo(rep) : `${R.serviceNo(rep)}   (${R.reportWord(rep)} ${DF.repNo(rep)})`, 'رقم التقرير']];
+    ['VISIT PERIOD', [sv.time_in, sv.time_out].filter(Boolean).join('  to  '), 'وقت الزيارة'], ['REPORT NO.', SIMPLE || rep.type === 'service' ? DF.repNo(rep) : `${R.serviceNo(rep)}   (${R.reportWord(rep)} ${DF.repNo(rep)})`, 'رقم التقرير']];
   const lw = 40, aw = 30, vw = W - 2 * M - lw - aw, rh = 7;
   rows.forEach(([en, v, ar]) => { doc.setFont('helvetica', 'bold'); doc.setFontSize(9); const ls = doc.splitTextToSize(String(v || '').toUpperCase(), vw - 5); const hh = Math.max(rh, 3 + ls.length * 4); // long text wraps inside its row
     cell(M, y, lw, hh, LG); cell(M + lw, y, vw, hh); cell(M + lw + vw, y, aw, hh, LG);

@@ -302,7 +302,7 @@ function shell(active) {
     if ($('#logout')) $('#logout').onclick = async () => { let pn = 0; try { pn = window.DF_CLOUD && DF.Cloud.pendingCount ? await DF.Cloud.pendingCount() : 0; } catch {} if (await confirmDlg(pn ? `<b>${pn} change(s) on this phone are not uploaded yet.</b><br>Connect to the internet and wait until the top bar no longer shows “waiting for internet”, then log out. If you log out now they stay on this phone and are sent at your next sign-in here.` : 'Log out of the system?', { ok: 'Log out', danger: !!pn })) { if (window.DF_CLOUD) { await DF.Cloud.signOut(); location.hash = '#/'; location.reload(); return; } await api('POST', '/api/auth/logout').catch(() => {}); S.me = null; try { localStorage.removeItem('dfs_token'); } catch {} Object.keys(localStorage).filter(k => k.startsWith('dfs_c:')).forEach(k => localStorage.removeItem(k)); location.hash = '#/login'; location.reload(); } };
   }
   const items = [
-    ['sec', 'Overview'], ['dashboard', 'Dashboard', 'dash', '/dashboard'],
+    ['sec', 'Overview'], ['dashboard', 'Dashboard', 'dash', '/dashboard'], ...(DF.Sched ? [['schedule', 'Schedule', 'clock', '/schedule']] : []),
     ['sec', 'Reports'], ...(DF.NotDone && DF.NotDone.show() ? [['notdone', 'Not completed', 'clock', '/notdone']] : []), ['ppm', 'PPM Reports', 'ppm', '/reports/ppm'], ['service', 'Service Reports', 'sign', '/reports/service'], ['emergency', 'Emergency Service', 'emergency', '/reports/emergency'],
     ['installation', 'Installation', 'installation', '/reports/installation'], ['repair', 'Repair', 'repair', '/reports/repair'], ['all', 'All Reports', 'doc', '/reports/all'],
     ['sec', 'Operations'], ['equipment', 'Equipment & QR', 'qr', '/equipment'], ['sites', 'Clients & Sites', 'site', '/sites'], ...(window.DF_LOCAL ? [] : [['inbox', 'Inbox', 'inbox', '/inbox']]),
@@ -460,15 +460,16 @@ route('/dashboard', async ({ params }) => {
     <div class="page-h"><div><h1>Welcome, ${esc(S.me.name.split(' ')[0])}</h1><div class="sub">${esc(window.DF_LOCAL ? (S.me.job_title || "") : ROLE_LABEL[S.me.role])} · ${new Date().toLocaleDateString(window.DF_LANG === 'en' ? 'en-GB' : 'ar-u-nu-latn-ca-gregory', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div></div>
       <form class="row right ${window.DF_LOCAL ? 'hidden' : ''}" id="dfilter"><input class="inp" type="date" name="from" value="${esc(from)}" style="width:auto" title="From"><input class="inp" type="date" name="to" value="${esc(to)}" style="width:auto" title="To"><button class="btn">Filter</button>${from || to ? '<a class="btn ghost" href="#/dashboard">Clear</a>' : ''}</form></div>
     ${d.counts.pendingUsers || d.counts.resetRequests ? `<div class="alert warn row" style="margin-bottom:14px">${ic('users')}<span class="grow">${d.counts.pendingUsers ? `<b>${d.counts.pendingUsers}</b> employee registration(s) awaiting approval. ` : ''}${d.counts.resetRequests ? `<b>${d.counts.resetRequests}</b> password reset request(s).` : ''}</span><a class="btn sm" href="#/admin/users">Review</a></div>` : ''}
-    <div id="tmCont"></div><div id="ndHome"></div>${can('reports.create') ? `<div class="tiles">
+    <div id="tmCont"></div><div id="schHome"></div><div id="ndHome"></div>${can('reports.create') ? `<div class="tiles">
       <a class="tile t-green" href="#/monthly">${ic('hist')}<b>Monthly Visit</b><small>Report from the site checklist</small></a>
       <a class="tile t-red" href="#/new/ppm">${ic('ppm')}<b>New PPM Inspection</b></a>
+      <a class="tile t-green" href="#/new/service" id="tSvc">${ic('sign')}<b>Service Report</b><small>For a site without a checklist</small></a>
       <a class="tile t-navy" href="#/reports/ppm">${ic('doc')}<b>My Reports</b></a>
       <button class="tile t-dark" id="scanBtn">${ic('qr')}<b>Scan Equipment</b></button>
       <a class="tile t-orange" href="#/new/emergency">${ic('emergency')}<b>Emergency Call-out</b></a>
       <a class="tile t-blue" href="#/new/installation">${ic('installation')}<b>Installation</b></a>
       <a class="tile t-amber" href="#/new/repair">${ic('repair')}<b>Repair</b></a>
-      <a class="tile t-grey" href="#/sites">${ic('site')}<b>Sites</b></a></div>` : ''}
+      <a class="tile t-grey" href="#/sites">${ic('site')}<b>Sites</b></a>${DF.Sched ? `<a class="tile t-navy" href="#/schedule">${ic('clock')}<b>Schedule</b><small>الجدول</small></a>` : ''}</div>` : ''}
     <div class="kpis">${kpi('', 'doc', d.total, 'Total Reports', '#/reports/all')}${kpi('', 'ppm', d.byType.ppm, 'PPM Inspections', '#/reports/ppm')}${kpi('red', 'emergency', d.byType.emergency, 'Emergency Service', '#/reports/emergency')}${kpi('blue', 'installation', d.byType.installation, 'Installation Reports', '#/reports/installation')}
       ${kpi('warn', 'repair', d.byType.repair, 'Repair Reports', '#/reports/repair')}${kpi('warn', 'hist', pending, 'Pending (Draft / Submitted)', '#/reports/all?status=pending')}${kpi('ok', 'check', d.byStatus.approved, 'Completed (Approved)', '#/reports/all?status=approved')}${kpi('red', 'warn', d.deficiencyCount, 'Open Deficiencies', '#/dashboard?def=1')}</div>
     <div class="grid" style="grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);margin-top:14px" id="dgrid">
@@ -480,6 +481,7 @@ route('/dashboard', async ({ params }) => {
   if (window.innerWidth < 960) $('#dgrid').style.gridTemplateColumns = '1fr';
   if (DF.Team && DF.Team.fillContinue) DF.Team.fillContinue($('#tmCont'), false);
   if (DF.NotDone) DF.NotDone.fillHome($('#ndHome'), false);
+  if (DF.Sched && $('#schHome')) { $('#schHome').innerHTML = (DF.Push ? DF.Push.bannerHtml() : '') + DF.Sched.homeHtml(); if (DF.Push) DF.Push.bind($('#schHome')); }
   $('#dfilter').onsubmit = e => { e.preventDefault(); const f = new FormData(e.target); go(`/dashboard?from=${f.get('from')}&to=${f.get('to')}`); };
   if ($('#scanBtn')) $('#scanBtn').onclick = () => DF.Scanner.open(code => DF.equipmentLookup(code));
   if (params.get('def')) $('#defcard').scrollIntoView({ behavior: 'smooth' });
@@ -499,7 +501,7 @@ route('/reports/:type', async ({ type, params }) => {
   const f = { q: params.get('q') || '', status: params.get('status') || '', site_id: params.get('site_id') || '', from: params.get('from') || '', to: params.get('to') || '', category: params.get('category') || '' };
   const ppmTpls = S.templates.filter(t => t.scope === 'ppm');
   $('#page').innerHTML = `<div class="page-h"><div><h1>${isAll ? 'All Reports' : isSvc ? 'Service Reports' : TYPE_LABEL[type] + (type === 'ppm' ? 's' : ' Reports')}</h1><div class="sub">${isSvc ? 'The client-signed page of each visit' : type === 'ppm' ? 'Preventive Planned Maintenance inspections' : isAll ? 'Every report you have access to' : 'Create, edit, approve and share reports'}</div></div>
-    ${!isAll && !isSvc && can('reports.create') ? `<a class="btn primary right" href="#/new/${type}">${ic('plus')} New ${type === 'ppm' ? 'PPM Report' : TYPE_LABEL[type] + ' Report'}</a>` : ''}</div>
+    ${isSvc && can('reports.create') ? `<a class="btn primary right" href="#/new/service">${ic('plus')} New Service Report · تقرير خدمة جديد</a>` : ''}${!isAll && !isSvc && can('reports.create') ? `<a class="btn primary right" href="#/new/${type}">${ic('plus')} New ${type === 'ppm' ? 'PPM Report' : TYPE_LABEL[type] + ' Report'}</a>` : ''}</div>
     <div class="card"><form class="card-h" id="rf" style="gap:8px">
       <div class="search grow" style="min-width:200px">${ic('search')}<input class="inp" name="q" placeholder="Search site, client or report no." value="${esc(f.q)}"></div>
       <select class="inp" name="status" style="width:auto"><option value="">All statuses</option>${['pending', 'draft', 'submitted', 'approved'].map(s => `<option ${f.status === s ? 'selected' : ''} value="${s}">${s[0].toUpperCase() + s.slice(1)}</option>`).join('')}</select>

@@ -15,7 +15,7 @@ let rfCache = null, feed = [], feedIds = null, feedErr = null, filing = new Map(
 const seenKey = () => 'dfs_feedSeen_' + ((S.me || {}).id || '');
 const feedSeen = () => { try { return localStorage.getItem(seenKey()) || ''; } catch { return ''; } };
 const unreadFeed = () => { const s = feedSeen(); return isFiler() ? feed.filter(e => (e.at || '') > s).length : 0; };
-const bellCount = () => (isSup() ? queue.length : 0) + unreadFeed() + notices().length + (DF.Team && DF.Team.count ? DF.Team.count() : 0);
+const bellCount = () => (isSup() ? queue.length : 0) + unreadFeed() + notices().length + (DF.Team && DF.Team.count ? DF.Team.count() : 0) + (DF.Sched ? DF.Sched.count() : 0);
 const utc = s => s ? new Date(String(s).replace(' ', 'T') + (/[zZ+]/.test(String(s).slice(10)) ? '' : 'Z')) : null;
 const waitDays = s => { const d = utc(s); return d ? Math.floor((Date.now() - d) / 86400000) : 0; };
 const ageLbl = s => { const n = waitDays(s); return n >= 1 ? `<span class="age-lbl">${L(`waiting ${n} day${n > 1 ? 's' : ''}`, `بانتظار ${n} يوم`)}</span>` : ''; };
@@ -35,8 +35,8 @@ const feedText = e => {
   if (e.kind === 'return') return L(`Report ${no} returned to ${tech} for correction`, `أُعيد التقرير ${no} إلى ${tech} للتصحيح`);
   return no;
 };
-const TYPE = { ppm: 'PPM', emergency: 'Emergency', installation: 'Installation', repair: 'Repair' };
-const TYPE_AR = { ppm: 'الصيانة الدورية', emergency: 'الطوارئ', installation: 'التركيب', repair: 'الإصلاح' };
+const TYPE = { service: 'Service', ppm: 'PPM', emergency: 'Emergency', installation: 'Installation', repair: 'Repair' };
+const TYPE_AR = { service: 'الخدمة', ppm: 'الصيانة الدورية', emergency: 'الطوارئ', installation: 'التركيب', repair: 'الإصلاح' };
 let queue = [], unwatch = null, seenQueue = null, qErr = null;
 const notices = () => { try { return [...DF.Cloud._mem().notices.values()].sort((a, b) => (b.at || '').localeCompare(a.at || '')); } catch { return []; } };
 
@@ -50,7 +50,7 @@ DF.navExtra = () => {
 // the Report File account (accountant) sees his pages first, and opens on them
 const rfCounts = () => { const l = rfCache || []; return { np: l.filter(r => !(filing.get(r._uid + '_' + r.id) || {}).printed).length, ns: l.filter(r => !(filing.get(r._uid + '_' + r.id) || {}).sent).length }; };
 DF.navFirst = () => { if (!isFiler()) return []; const c = rfCounts();
-  return [['sec', 'Report File'], ['rf', 'Report File', 'doc', '/rf'], ['rf_np', 'Not printed yet', 'pdf', '/rf?pr=0', c.np || 0], ['rf_ns', 'Not sent to client', 'send', '/rf?se=0', c.ns || 0]]; };
+  return [['sec', 'Report File'], ...(DF.Sched ? [['schedule', 'Schedule', 'clock', '/schedule']] : []), ['rf', 'Report File', 'doc', '/rf'], ['rf_np', 'Not printed yet', 'pdf', '/rf?pr=0', c.np || 0], ['rf_ns', 'Not sent to client', 'send', '/rf?se=0', c.ns || 0]]; };
 DF.homeRoute = () => isFiler() ? '/rf' : '/dashboard';
 
 // changes kept on this phone until the cloud confirms them: a counter in the top bar
@@ -65,6 +65,8 @@ DF.onPendingChange = n => {
 ['online', 'offline'].forEach(ev => window.addEventListener(ev, () => { if (DF.Cloud && DF.Cloud.pendingCount) DF.Cloud.pendingCount().then(n => DF.onPendingChange(n)).catch(() => {}); if (ev === 'online' && DF.Cloud && DF.Cloud.resendPending) setTimeout(() => DF.Cloud.resendPending(), 1500); }));
 setInterval(() => { if (DF.Cloud && DF.Cloud.pendingCount && DF.state && DF.state.me) DF.Cloud.pendingCount().then(n => DF.onPendingChange(n)).catch(() => {}); }, 8000);
 DF.afterStart = () => {
+  if (DF.Sched) DF.Sched.start();
+  if (DF.Push) setTimeout(() => DF.Push.start(), 1500);
   if (isSup() && !unwatch) unwatch = C().sv.watchQueue(list => {
     // only PPM reports wait for approval; an older Emergency / Installation / Repair entry is removed from the list
     list.filter(q => q.type && q.type !== 'ppm').forEach(q => C().sv.dropQueue(q.id)); list = list.filter(q => !q.type || q.type === 'ppm');
@@ -78,7 +80,7 @@ DF.afterStart = () => {
   try { const P = window.Capacitor && window.Capacitor.Plugins; if (DF.native() && P && P.LocalNotifications && !localStorage.getItem('dfs_notifAsk')) { localStorage.setItem('dfs_notifAsk', '1'); P.LocalNotifications.requestPermissions().catch(() => {}); } } catch {}
   if (isFiler() && /^#?\/?(dashboard)?$/.test(location.hash.replace(/^#\/?/, ''))) DF.go('/rf'); // the accountant opens on his Report File
   if ((isSup() || isFiler()) && !DF._feedW) DF._feedW = C().rf.watchFeed(list => {
-    const before = feedIds; feed = list; feedIds = new Set(list.map(e => e.id)); feedErr = null;
+    const before = feedIds; feed = list; feedIds = new Set(list.map(e => e.id)); feedErr = null; if (DF.Sched) DF.Sched.onFeed(list);
     // the administrator: a pop-up for Emergency / Installation / Repair reports generated (PPM reports come through Approvals)
     if (before && isSup()) list.filter(e => !before.has(e.id) && e.kind === 'submit' && e.type && e.type !== 'ppm').reverse().forEach(e => { toast(feedText(e), 'ok', 7000); DF.sysNotify(L('Report generated', 'تم إنشاء تقرير'), feedText(e)); });
     if (before && isSup()) list.filter(e => !before.has(e.id) && e.kind === 'teamcl').reverse().forEach(e => { toast(feedText(e), 'ok', 7000); DF.sysNotify(L('New team checklist', 'قائمة فريق جديدة'), feedText(e)); });
@@ -131,14 +133,16 @@ DF.route('/notices', async () => {
   const card = (inner) => `<div class="card" style="margin-bottom:12px"><div class="card-b flush">${inner}</div></div>`;
   $('#page').innerHTML = `<div class="page-h"><div><h1>${L('Notifications', 'الإشعارات')}</h1><div class="sub">${isSup() ? L(`${waiting.length} report(s) waiting for your approval`, `${waiting.length} تقرير بانتظار اعتمادك`) : isFiler() ? L('Reports submitted, approved and returned', 'التقارير المُقدَّمة والمعتمدة والمُعادة') : L('Your reports: received, approved and returned', 'تقاريرك: الاستلام والاعتماد والإعادة')}</div></div>${list.length || unreadFeed() ? `<button class="btn right" id="nClear">${ic('check')} ${L('Mark all as read', 'تعليم الكل كمقروء')}</button>` : ''}</div>
     ${DF.rfReminder ? DF.rfReminder() : ''}
+    ${DF.Sched && DF.Sched.messages().length ? `<h3 class="nt-h">${L('Schedule', 'الجدول')}</h3>` + card(DF.Sched.noticeHtml()) : ''}
     ${DF.Team && DF.Team.invites().length ? `<h3 class="nt-h">${L('Invitations to team reports', 'دعوات إلى تقارير الفريق')}</h3>` + card(DF.Team.inviteHtml()) : ''}
     ${DF.Team && DF.Team.messages().length ? `<h3 class="nt-h">${L('Team', 'الفريق')}</h3>` + card(DF.Team.messages().map(x => `<div class="nt-row new" data-tm="${esc(x.id)}"><span class="nt-ic">${x.kind === 'finished' ? '✅' : '↩'}</span><div class="grow" style="min-width:0">${esc(x.kind === 'finished' ? L(`${x.from_name} finished his part – ${x.report_no} · ${x.site_name}`, `${x.from_name} انتهى من جزئه – ${x.report_no} · ${x.site_name}`) : L(`${x.from_name} reopened your part – ${x.report_no}`, `${x.from_name} أعاد فتح جزئك – ${x.report_no}`))}<div class="xs muted">${fmtDate(x.at, true)}</div></div></div>`).join('')) : ''}
     ${waiting.length ? `<h3 class="nt-h">${L('Waiting for your approval', 'بانتظار اعتمادك')}</h3>` + card(waiting.map(q => `<div class="nt-row new" data-q="${esc(q.id)}"><span class="nt-ic">📥</span><div class="grow" style="min-width:0">${esc(L(`${q.tech_name} submitted ${DF.repNo(q)} – waiting for your approval`, `قدّم ${q.tech_name} التقرير ${DF.repNo(q)} – بانتظار اعتمادك`))}<div class="xs muted">${fmtDate(q.submitted_at, true)} ${ageLbl(q.submitted_at)}</div></div>
       <div class="row nowrap" style="gap:6px"><button class="btn sm" data-open>${L('Open', 'فتح')}</button><button class="btn sm ok" data-appr>${ic('check')} ${L('Approve', 'اعتماد')}</button></div></div>`).join('')) : ''}
     ${list.length ? (isSup() || isFiler() ? `<h3 class="nt-h">${L('My reports', 'تقاريري')}</h3>` : '') + card(list.map(n => `<div class="nt-row new" data-n="${n.id}"><span class="nt-ic">${icon(n.act)}</span><div class="grow" style="min-width:0">${esc(noticeText(n))}<div class="xs muted">${fmtDate(n.at, true)}</div></div></div>`).join('')) : ''}
     ${fl.length ? `<h3 class="nt-h">${isSup() ? L('Recent', 'الأحدث') : L('Reports', 'التقارير')}</h3>` + card(fl.map(e => `<div class="nt-row ${isFiler() && (e.at || '') > prevSeen ? 'new' : 'done'}" data-f="${esc(e.id)}"><span class="nt-ic">${icon(e.kind)}</span><div class="grow" style="min-width:0">${esc(feedText(e))}<div class="xs muted">${fmtDate(e.at, true)}</div></div>${isFiler() ? `<button class="btn sm" data-fo>${L('Open', 'فتح')}</button>` : ''}</div>`).join('')) : ''}
-    ${!waiting.length && !list.length && !fl.length && !(DF.Team && (DF.Team.invites().length || DF.Team.messages().length)) ? `<div class="empty">${ic('bell')}<div>${L('No notifications', 'لا توجد إشعارات')}</div></div>` : ''}`;
+    ${!waiting.length && !list.length && !fl.length && !(DF.Sched && DF.Sched.messages().length) && !(DF.Team && (DF.Team.invites().length || DF.Team.messages().length)) ? `<div class="empty">${ic('bell')}<div>${L('No notifications', 'لا توجد إشعارات')}</div></div>` : ''}`;
   if (isFiler() && feed.length) { try { localStorage.setItem(seenKey(), feed[0].at || ''); } catch {} setTimeout(updateCounts, 50); }
+  if (DF.Sched) { DF.Sched.bind($('#page')); setTimeout(() => DF.Sched.seen(), 1500); }
   if (DF.Team) { DF.Team.bindInvites($('#page')); $$('[data-tm]').forEach(el => el.onclick = async () => { const x = DF.Team.messages().find(y => y.id === el.dataset.tm); if (!x) return; await C().team.inboxUpdate(x.id, { seen: true }).catch(() => {}); DF.go('/report/' + x.rid); }); }
   $$('[data-q]').forEach(el => { const q = waiting.find(x => x.id === el.dataset.q); const open = () => DF.go(`/sv/report/${q.uid}/${q.report_id}?from=appr`);
     el.onclick = e => { if (!e.target.closest('[data-appr]')) open(); };
@@ -239,7 +243,7 @@ DF.route('/sv/user/:uid', async ({ uid }) => {
 
 // ------------------------------------------------------------------ supervisor: report library (every report of every account, by folder)
 const FOLDERS = [['ppm', 'PPM'], ['service', 'Service'], ['emergency', 'Emergency'], ['installation', 'Installation'], ['repair', 'Repair']];
-const hasSvc = r => { const v = (r.header || {}).service; return !!(v && Object.keys(v).length) && !DF.isSimple(r); };
+const hasSvc = r => { if (r.type === 'service') return true; const v = (r.header || {}).service; return !!(v && Object.keys(v).length) && !DF.isSimple(r); };
 let libCache = null;
 DF.route('/sv/library', async ({ params }) => {
   if (!needSup()) return; DF.shell('sv_lib');

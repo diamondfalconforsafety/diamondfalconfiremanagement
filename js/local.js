@@ -225,8 +225,8 @@ DF.Local = {
         const extra = r.type === 'checklist' ? {} : { last_status: rc ? row[rc.key] || null : null, last_inspected: r.inspection_date || null };
         await this.upsertEq({ code: row.code, site_id: r.site_id, category: cat, location: row.location, type: row.type || row.kind, capacity: row.capacity, attrs, extra }); } }
   },
-  async nextNoAsync(type) { if (!CLOUD) return this.nextNo(type); const pre = (kv('company').report_prefix || {})[type] || 'DF-' + type.toUpperCase(); return DF.Cloud.nextNo(`${pre}-${new Date().getFullYear()}-`); },
-  nextNo(type) { const pre = (kv('company').report_prefix || {})[type] || 'DF-' + type.toUpperCase(); const base = `${pre}-${new Date().getFullYear()}-`; let max = 0; all('reports').forEach(r => { if (r.report_no.startsWith(base)) max = Math.max(max, parseInt(r.report_no.slice(base.length), 10) || 0); }); return base + String(max + 1).padStart(4, '0'); },
+  async nextNoAsync(type) { if (!CLOUD) return this.nextNo(type); const pre = (kv('company').report_prefix || {})[type] || (type === 'service' ? 'DF-SR' : 'DF-' + type.toUpperCase()); return DF.Cloud.nextNo(`${pre}-${new Date().getFullYear()}-`); },
+  nextNo(type) { const pre = (kv('company').report_prefix || {})[type] || (type === 'service' ? 'DF-SR' : 'DF-' + type.toUpperCase()); const base = `${pre}-${new Date().getFullYear()}-`; let max = 0; all('reports').forEach(r => { if (r.report_no.startsWith(base)) max = Math.max(max, parseInt(r.report_no.slice(base.length), 10) || 0); }); return base + String(max + 1).padStart(4, '0'); },
   async snapshot(r, action, note) {
     if (CLOUD && action === 'edited') { const k = 'h_' + r.id; const last = this._snapAt && this._snapAt[k]; if (last && Date.now() - last < 30 * 60000) return; (this._snapAt = this._snapAt || {})[k] = Date.now(); }
     const id = nextId('history'); await put('history', { id, report_id: r.id, version: r.version, user_name: (kv('profile') || {}).name, action, note: note || null, snapshot: clone({ header: r.header, sections: r.sections, status: r.status }), created_at: nowSql() }); },
@@ -408,7 +408,7 @@ DF.Local = {
   listReports(q) {
     const s = (q.q || '').toLowerCase();
     // Service Reports folder: every visit that has a Service Report (the client-signed page), whatever the report type
-    const hasSvc = r => { const v = (r.header || {}).service; return !!(v && Object.keys(v).length) && !DF.isSimple(r); };
+    const hasSvc = r => { if (r.type === 'service') return true; const v = (r.header || {}).service; return !!(v && Object.keys(v).length) && !DF.isSimple(r); };
     const svc = q.type === 'service';
     let rows = all('reports').filter(r => !r.deleted && r.type !== 'checklist').map(r => ({ ...r, site_name: (mem.sites.get(r.site_id) || {}).name, client_name: (mem.clients.get(r.client_id) || {}).name }))
       .filter(r => (svc ? hasSvc(r) : (!q.type || r.type === q.type)) && (!q.status || (q.status === 'pending' ? r.status !== 'approved' : r.status === q.status)) && (!q.site_id || r.site_id === +q.site_id)

@@ -272,7 +272,7 @@ const C = DF.Cloud = {
   // technician pressed Submit: event for the administrator and Mr. Kamal, and a 'received' notice for the technician himself
   submitted(r, again) {
     const s = mem.sites.get(r.site_id) || {}; const no = (DF.repNo ? DF.repNo({ ...r, site_name: s.name || r.site_name }) : r.report_no) || '';
-    C.feedAdd('submit', { uid: user.uid, rid: r.id, report_no: no, type: r.type, site_name: s.name || '', tech_name: C.me().name, by: C.me().name, ...(again ? { again: true } : {}) });
+    C.feedAdd('submit', { uid: user.uid, rid: r.id, report_no: no, type: r.type, site_name: s.name || r.site_name || '', tech_name: C.me().name, by: C.me().name, ...((r.header || {}).sched ? { sched: String(r.header.sched) } : {}), ...(again ? { again: true } : {}) });
     const nid = C.uid(); col('notices').doc(String(nid)).set({ id: nid, report_id: r.id, report_no: no, type: r.type, act: r.type === 'ppm' ? 'received' : 'final', note: null, by: '', at: nowSql() }).catch(e => console.warn('notice', e));
   },
   // ---- Report File account (accountant): read-only access to every submitted report, two ticks per report

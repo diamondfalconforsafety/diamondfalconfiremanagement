@@ -80,14 +80,15 @@ Simple.home = function () {
   DF.shell('dashboard'); const me = S.me || {}; const inv = DF.Team ? DF.Team.invites() : [];
   const tile = (en, ar, icon, col, href, sub = '') => `<a class="sm-tile" style="background:${col}" href="${href}">${ic(icon, 'ic sm-ic')}${B(en, ar)}${sub ? `<small>${sub}</small>` : ''}</a>`;
   $('#page').innerHTML = `<div class="sm-head"><div>${B('Hello ' + (me.name || '').split(' ')[0], 'مرحباً ' + (me.name || '').split(' ')[0])}</div><button class="btn sm" id="smFull">${B('Full screens', 'الشاشات الكاملة')}</button></div>
-    ${DF.Team ? DF.Team.banner() : ''}<div id="tmCont"></div><div id="ndHome"></div>
+    ${DF.Team ? DF.Team.banner() : ''}<div id="tmCont"></div><div id="schHome"></div><div id="ndHome"></div>
     ${inv.map(x => `<div class="alert ok sm-inv" data-inv="${esc(x.id)}"><div class="grow">${B(`New job: ${x.site_name}${x.part ? ' – your part: ' + x.part : ''}`, `عمل جديد: ${x.site_name_ar || x.site_name}${x.part ? ' – جزؤك: ' + x.part : ''}`)}<div class="xs muted">${esc(x.from_name)} · ${fmtDate(x.at, true)}</div></div><button class="btn ok lg" data-join>${B('Join', 'انضم')}</button></div>`).join('')}
-    <div class="sm-tiles">${tile('Monthly visit', 'الزيارة الشهرية', 'hist', '#0f2142', '#/monthly')}${tile('My reports', 'تقاريري', 'doc', '#1d4f9a', '#/reports/all')}${tile('Emergency', 'طوارئ', 'emergency', '#c8102e', '#/new/emergency')}${tile('Repair / Installation', 'إصلاح / تركيب', 'repair', '#b06a00', '#/new/repair')}</div>
+    <div class="sm-tiles">${tile('Monthly visit', 'الزيارة الشهرية', 'hist', '#0f2142', '#/monthly')}${tile('My reports', 'تقاريري', 'doc', '#1d4f9a', '#/reports/all')}${tile('Service Report', 'تقرير خدمة', 'sign', '#0b6e4f', '#/new/service')}${tile('Emergency', 'طوارئ', 'emergency', '#c8102e', '#/new/emergency')}${tile('Repair / Installation', 'إصلاح / تركيب', 'repair', '#b06a00', '#/new/repair')}${DF.Sched ? tile('Schedule', 'الجدول', 'clock', '#22396b', '#/schedule') : ''}</div>
     <div class="card sm-help"><div class="card-b">${B('Your work saves by itself, even with no internet.', 'عملك يُحفظ تلقائياً حتى بدون إنترنت.')}<div style="margin-top:6px">${B('Green = good · Red = problem. Take a photo of every problem.', 'الأخضر = سليم · الأحمر = مشكلة. التقط صورة لكل مشكلة.')}</div></div></div>`;
   $$('.sm-inv').forEach(el => { const x = inv.find(i => i.id === el.dataset.inv); $('[data-join]', el).onclick = () => DF.Team.join(x); });
   $('#smFull').onclick = () => { Simple.set(false); DF.go('/dashboard?full=1'); };
   if (DF.Team) DF.Team.fillContinue($('#tmCont'), true);
   if (DF.NotDone) DF.NotDone.fillHome($('#ndHome'), true);
+  if (DF.Sched && $('#schHome')) { $('#schHome').innerHTML = (DF.Push ? DF.Push.bannerHtml() : '') + DF.Sched.homeHtml(); if (DF.Push) DF.Push.bind($('#schHome')); }
 };
 
 // ------------------------------------------------------------------ one item at a time

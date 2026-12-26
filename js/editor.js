@@ -100,7 +100,7 @@ DF.route('/new/:type', async ({ type, params }) => {
   const formTpl = S.templates.find(t => t.scope === type && t.mode === 'form');
   const defaults = ['fire_extinguisher', 'hose_reel', 'fire_alarm', 'fire_pumps', 'clean_agent'];
   const preSite = params.get('site_id');
-  $('#page').innerHTML = `<div class="page-h"><a class="btn ghost icon" href="#/reports/${type}">${ic('back')}</a><div><h1>New ${TYPE_LABEL[type]}${ppm ? '' : ' Report'}</h1><div class="sub">Step 1 – General information</div></div></div>
+  $('#page').innerHTML = `<div class="page-h"><a class="btn ghost icon" href="#/reports/${type}">${ic('back')}</a><div><h1>New ${TYPE_LABEL[type]}${ppm || type === 'service' ? '' : ' Report'}</h1><div class="sub">Step 1 – General information</div></div></div>
   <form class="card" id="nf"><div class="card-b stack"><div class="msg"></div>
     <div class="grid g2"><div class="field"><label class="f">Client / Company</label><input class="inp" id="clientName" name="client_name" placeholder="Type client or company name"></div>
     <div class="field"><label class="f">Site Name *</label><input class="inp" id="siteName" name="site_name" required placeholder="Type site name"></div></div>
@@ -109,7 +109,7 @@ DF.route('/new/:type', async ({ type, params }) => {
       ${ppm ? `<div class="field"><label class="f">Frequency</label><select class="inp" name="frequency">${FREQ.map(f => `<option>${f}</option>`).join('')}</select></div>` : `<div class="field"><label class="f">Report Title</label><input class="inp" name="title" placeholder="${esc(formTpl ? formTpl.definition.title : '')}"></div>`}
       <div class="field"><label class="f">Inspector / Engineer Name</label><input class="inp" name="engineer" list="people"></div></div>
     <div class="grid g2"><div class="field"><label class="f">Technician-1 Name</label><input class="inp" name="technician1" list="people" value="${esc(S.me.name)}"></div><div class="field"><label class="f">Technician-2 Name</label><input class="inp" name="technician2" list="people"></div></div>
-    <div class="field"><label class="f">Additional Remarks</label><textarea class="inp" name="remarks" rows="2"></textarea></div>
+    <div class="field"><label class="f">Additional Remarks</label><textarea class="inp" name="remarks" rows="2"></textarea></div>${params.get('sched') ? `<input type="hidden" name="sched" value="${esc(params.get('sched'))}"><div class="alert info small">📅 From the schedule · من الجدول</div>` : ''}
     <datalist id="people">${S.directory.map(u => `<option value="${esc(u.name)}">`).join('')}</datalist>
     ${ppm ? `<label class="check cl-use hidden" id="clUseW"><input type="checkbox" name="use_checklist" id="clUse" checked> <b>Use this site's checklist</b> – all equipment is filled in for you</label>
       <div id="tplBox"><div><label class="f">Equipment to inspect (you can add more sections later)</label><div class="chips" id="tplChips">${ppmTpls.map(t => `<button type="button" class="chip ${defaults.includes(t.key) ? 'on' : ''}" data-k="${t.key}">${esc(t.name)}</button>`).join('')}</div></div>
@@ -128,6 +128,8 @@ DF.route('/new/:type', async ({ type, params }) => {
   siteIn.addEventListener('change', fillFromSite);
   ['engineer', 'technician1', 'technician2'].forEach(n => { const el = $(`[name=${n}]`); el.removeAttribute('list'); DF.suggest(el, () => S.directory.map(u => u.name)); });
   if (preSite) { const s = S.sites.find(x => x.id === +preSite); if (s) { siteIn.value = s.name; fillFromSite(); } }
+  if (params.get('site') && !siteIn.value) { // 3.16: started from the schedule
+    if (params.get('client')) clientIn.value = params.get('client'); siteIn.value = params.get('site'); if (params.get('loc')) locIn.value = params.get('loc'); fillFromSite(); }
   // find or create the client and the site from what was typed
   async function resolveSite(fd) {
     let s = siteFor(fd.site_name); const cname = (fd.client_name || '').trim();
@@ -171,7 +173,7 @@ DF.route('/new/:type', async ({ type, params }) => {
         }
       } else if (formTpl && !DF.SIMPLE_TYPES.includes(type)) sections = [newSection(formTpl)]; // Emergency / Installation / Repair: simple one-page report, no long form
       const rep = { type, site_id: +site_id, title: title || null, header, sections, status: 'draft', version: 1, attachments: [], can: { edit: true, share: can('reports.share'), approve: can('reports.approve'), delete: can('reports.delete') } };
-      try { const saved = await api('POST', '/api/reports', { type, site_id: +site_id, title: rep.title, header, sections, ...team }); Object.assign(rep, saved, { attachments: [], can: rep.can }); toast(`Report ${saved.report_no} created`); DF.go('/report/' + saved.id + tq); }
+      try { const saved = await api('POST', '/api/reports', { type, site_id: +site_id, title: rep.title, header, sections, ...team }); Object.assign(rep, saved, { attachments: [], can: rep.can }); toast(`Report ${saved.report_no} created`); DF.go('/report/' + saved.id + (type === 'service' ? '/service' : tq)); }
       catch (err) {
         if (err.status !== 0) throw err;
         rep.localId = 'local-' + uid(); rep.report_no = 'Pending sync';
@@ -197,6 +199,7 @@ DF.route('/report/:id', async ({ id, params }) => {
       else localStorage.removeItem('dfs_draft:' + id);
     }
   }
+  if (rep.type === 'service' && !id.startsWith('local-')) return DF.go(`/report/${id}/service`); // 3.16: Service Report on its own has its own page
   if (!rep.can || !rep.can.edit) return DF.go(`/report/${id}/view`);
   DF.shell(rep.type === 'ppm' || rep.type === 'checklist' ? 'ppm' : rep.type);
   Ed.rep = rep; Ed.dirty = false; Ed.pendingPhotos = []; Ed.base = rep._serverSnap || snap(rep); delete rep._serverSnap; startSync();
