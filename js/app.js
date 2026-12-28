@@ -66,8 +66,8 @@ function fmtDate(s, withTime) {
   if (isNaN(d)) return esc(s);
   return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + (withTime ? ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '');
 }
-const TYPE_LABEL = { ppm: 'PPM Report', emergency: 'Emergency Service', installation: 'Installation', repair: 'Repair', service: 'Service Report', flowtest: 'Fire Pump Flow Test' };
-const TYPE_ICON = { flowtest: 'flow', ppm: 'ppm', emergency: 'emergency', installation: 'installation', repair: 'repair' };
+const TYPE_LABEL = { ppm: 'PPM Report', emergency: 'Emergency Service', installation: 'Installation', repair: 'Repair', service: 'Service Report', flowtest: 'Fire Pump Flow Test', technical: 'Technical Report' };
+const TYPE_ICON = { technical: 'warn', flowtest: 'flow', ppm: 'ppm', emergency: 'emergency', installation: 'installation', repair: 'repair' };
 const ROLE_LABEL = { super_admin: 'Super Admin', admin: 'Admin', engineer: 'Engineer', inspector: 'Inspector', technician: 'Technician', employee: 'Employee' };
 const can = p => !!(S.me && S.me.perms.includes(p));
 Object.assign(DF, { esc, $, $$, uid, debounce, today, fmtDate, TYPE_LABEL, ROLE_LABEL, can });
@@ -181,7 +181,7 @@ const Outbox = DF.Outbox = {
   db: null,
   open() { return this.db || (this.db = new Promise((res, rej) => { const r = indexedDB.open('dfs_outbox', 1); r.onupgradeneeded = () => r.result.createObjectStore('q', { keyPath: 'id', autoIncrement: true }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); })); },
   async tx(mode, fn) { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction('q', mode); const st = t.objectStore('q'); const out = fn(st); t.oncomplete = () => res(out && out.result !== undefined ? out.result : out); t.onerror = () => rej(t.error); }); },
-  add(item) { return this.tx('readwrite', st => st.add({ ...item, at: Date.now() })).then(() => renderNet()); },
+  add(item) { return this.tx('readwrite', st => st.add({ ...item, at: Date.now() })).then(id => { renderNet(); return id; }); },
   all() { return this.tx('readonly', st => st.getAll()); },
   del(id) { return this.tx('readwrite', st => st.delete(id)); },
   put(item) { return this.tx('readwrite', st => st.put(item)); },
@@ -207,7 +207,8 @@ const Outbox = DF.Outbox = {
             const rid = idMap[it.localId] || it.reportId; if (!rid) continue;
             const fd = new FormData(); fd.append('files', it.blob, it.name || 'photo.jpg');
             ['equipment_code', 'section_key', 'row_key', 'description'].forEach(k => it[k] && fd.append(k, it[k]));
-            await api('POST', `/api/reports/${rid}/attachments`, fd);
+            const out = await api('POST', `/api/reports/${rid}/attachments`, fd);
+            if (DF.Editor && DF.Editor.onPhotoSynced) try { DF.Editor.onPhotoSynced(it, rid, out); } catch (e) { console.warn(e); } // 3.19
           }
           await this.del(it.id); synced++;
         } catch (e) { if (e.status === 0) break; if (e.status >= 400 && e.status < 500) { await this.del(it.id); toast('A queued change could not be synced: ' + e.message, 'err', 6000); } }
@@ -304,7 +305,7 @@ function shell(active) {
   }
   const items = [
     ['sec', 'Overview'], ['dashboard', 'Dashboard', 'dash', '/dashboard'], ...(DF.Sched ? [['schedule', 'Schedule', 'clock', '/schedule']] : []),
-    ['sec', 'Reports'], ...(DF.NotDone && DF.NotDone.show() ? [['notdone', 'Not completed', 'clock', '/notdone']] : []), ['ppm', 'PPM Reports', 'ppm', '/reports/ppm'], ['service', 'Service Reports', 'sign', '/reports/service'], ['flowtest', 'Fire Pump Flow Test', 'flow', '/reports/flowtest'], ['emergency', 'Emergency Service', 'emergency', '/reports/emergency'],
+    ['sec', 'Reports'], ...(DF.NotDone && DF.NotDone.show() ? [['notdone', 'Not completed', 'clock', '/notdone']] : []), ['ppm', 'PPM Reports', 'ppm', '/reports/ppm'], ['service', 'Service Reports', 'sign', '/reports/service'], ['flowtest', 'Fire Pump Flow Test', 'flow', '/reports/flowtest'], ['technical', 'Technical Reports', 'warn', '/reports/technical'], ['emergency', 'Emergency Service', 'emergency', '/reports/emergency'],
     ['installation', 'Installation', 'installation', '/reports/installation'], ['repair', 'Repair', 'repair', '/reports/repair'], ['all', 'All Reports', 'doc', '/reports/all'],
     ['sec', 'Operations'], ['equipment', 'Equipment & QR', 'qr', '/equipment'], ['sites', 'Clients & Sites', 'site', '/sites'], ...(window.DF_LOCAL ? [] : [['inbox', 'Inbox', 'inbox', '/inbox']]),
   ];
@@ -446,7 +447,7 @@ route('/setup', async () => {
 }, { public: true });
 
 // ------------------------------------------------------------------ dashboard
-const TYPE_COLORS = { flowtest: '#0b6e8f', ppm: '#22396b', emergency: '#d71920', installation: '#1f5fbf', repair: '#f39c1f' };
+const TYPE_COLORS = { technical: '#6b3fa0', flowtest: '#0b6e8f', ppm: '#22396b', emergency: '#d71920', installation: '#1f5fbf', repair: '#f39c1f' };
 route('/dashboard', async ({ params }) => {
   if (DF.Simple && DF.Simple.on() && params.get('full') !== '1') return DF.Simple.home(); // 3.14: technicians – big buttons, English + Arabic
   const from = params.get('from') || '', to = params.get('to') || '';
@@ -469,6 +470,7 @@ route('/dashboard', async ({ params }) => {
       <a class="tile t-red" href="#/new/ppm">${ic('ppm')}<b>New PPM Inspection</b></a>
       <a class="tile t-green" href="#/new/service" id="tSvc">${ic('sign')}<b>Service Report</b><small>For a site without a checklist</small></a>
       <a class="tile t-blue" href="#/new/flowtest" id="tFlow">${ic('flow')}<b>Fire Pump Flow Test</b><small>Flow meter test only</small></a>
+      <a class="tile t-dark" href="#/new/technical" id="tTech">${ic('warn')}<b>Technical Report</b><small>Diagnosis &amp; findings</small></a>
       <a class="tile t-navy" href="#/reports/ppm">${ic('doc')}<b>My Reports</b></a>
       <button class="tile t-dark" id="scanBtn">${ic('qr')}<b>Scan Equipment</b></button>
       <a class="tile t-orange" href="#/new/emergency">${ic('emergency')}<b>Emergency Call-out</b></a>

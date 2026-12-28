@@ -122,7 +122,8 @@ R.html = function (rep, company, photoSrc) {
   if (rep.type === 'ppm' && rep.sections.length) {
     h += `<div class="sec-title">INSPECTION SUMMARY</div><table><thead><tr><th>#</th><th style="text-align:left">System / Equipment</th><th>Items Inspected</th><th>Deficiencies</th><th>Standard</th></tr></thead><tbody>${rep.sections.map((s, i) => { const d = DF.sectionDefects(s); const n = s.mode === 'table' ? (s.rows || []).length : Object.values(s.answers || {}).filter(a => a.value).length; return `<tr><td class="c">${i + 1}</td><td>${esc(sectionLabel(s))}</td><td class="c">${n}</td><td class="c ${d ? 'no' : 'ok'}">${d}</td><td class="c" style="font-size:9px">${esc(s.def.standard || '')}</td></tr>`; }).join('')}</tbody></table>`;
   }
-  rep.sections.forEach(s => {
+  if (rep.type === 'technical' && DF.Tech) h += DF.Tech.html(rep, c, photoSrc || (() => '')); // 3.18: technical report
+  (rep.type === 'technical' ? [] : rep.sections).forEach(s => {
     const d = s.def;
     h += `<div class="sec-block ${rep.type === 'ppm' || rep.type === 'flowtest' ? 'new-page' : ''}"><div class="sec-title">${esc(sectionLabel(s).toUpperCase())}<span>${esc(d.standard || '')}</span></div>`;
     if (s.mode === 'table' && d.transpose) {
@@ -158,7 +159,7 @@ R.html = function (rep, company, photoSrc) {
   const defs = defectsOf(rep);
   if (rep.type === 'ppm') h += `<div class="sec-title new-page">DEFICIENCIES & RECOMMENDATIONS</div>${defs.length ? `<table><thead><tr><th>Sr.</th><th style="text-align:left">System</th><th style="text-align:left">Item / Location</th><th>Finding</th><th style="text-align:left">Remarks</th></tr></thead><tbody>${defs.map((x, i) => `<tr><td class="c">${i + 1}</td><td>${esc(x.section)}</td><td>${esc(x.item)}</td><td class="c no">${esc(x.issue)}</td><td>${esc(x.remarks)}</td></tr>`).join('')}</tbody></table>` : '<div class="comments">No deficiencies found during this inspection. All inspected equipment was found in satisfactory condition.</div>'}`;
   const photos = (rep.attachments || []).filter(a => /^image/.test(a.mime));
-  if (photos.length && photoSrc) h += `<div class="sec-title new-page">PHOTO RECORD</div><div class="ph-grid">${photos.map(a => `<figure><img src="${photoSrc(a)}" loading="lazy" alt=""><figcaption>${esc(photoCaption(rep, a))}</figcaption></figure>`).join('')}</div>`;
+  if (photos.length && photoSrc && rep.type !== 'technical') h += `<div class="sec-title new-page">PHOTO RECORD</div><div class="ph-grid">${photos.map(a => `<figure><img src="${photoSrc(a)}" loading="lazy" alt=""><figcaption>${esc(photoCaption(rep, a))}</figcaption></figure>`).join('')}</div>`;
   const sig = rep.header.signatures || {};
   const sb = (k, label) => { const cs = k === 'customer' ? custSig(rep) : staffSig(rep); if (cs && cs.none) return `<div><b>${esc(label)}</b><div style="height:60px;font-style:italic;color:#666">Not required for this report.</div></div>`; const s = cs ? cs.s : sig[k] || {}; return `<div><b>${esc(label)}</b>${s.img ? `<img src="${s.img}" alt="">` : '<div style="height:60px"></div>'}<div>Name: ${esc(s.name || '')}</div><div>Position: ${esc(s.position || '')}</div><div>Date: ${s.date ? fmtDate(s.date, true) : ''}</div></div>`; };
   h += `<div class="sigs">${sb('staff', c.staff_signature_label || 'DFFS Staff Signature')}${sb('customer', c.customer_signature_label || "Customer's Signature")}</div>
@@ -207,8 +208,10 @@ async function imgData(url, maxPx) {
   ctx.drawImage(bmp, 0, 0, c.width, c.height);
   return { data: c.toDataURL(png ? 'image/png' : 'image/jpeg', 0.85), w: c.width, h: c.height, fmt: png ? 'PNG' : 'JPEG' };
 }
+R.imgData = (u, m) => imgData(u, m);
 R.buildPdf = async function (rep, company, photoUrl) {
   if ((DF.isSimple && DF.isSimple(rep)) || rep.type === 'service') return R.buildServicePdf(rep, company, photoUrl);
+  if (rep.type === 'technical' && DF.Tech) return DF.Tech.buildPdf(rep, company, photoUrl); // 3.18
   const T = v => String(v == null ? '' : v).replace(/\u00b7/g, '|');
   await DF.loadPdfLibs();
   const { jsPDF } = window.jspdf; const land = false; const CL = rep.type === 'checklist'; const ppm = rep.type === 'ppm' || CL; // portrait A4 prints correctly on every phone and printer
@@ -392,7 +395,7 @@ R.SERVICE_SYSTEMS = [['fire_alarm', 'FIRE ALARM SYSTEM', 'نظام الإنذا�
 R.SERVICE_ACTIVITIES = [['emergency', 'EMERGENCY', 'طارئة'], ['test', 'TEST', 'اختبار'], ['inspection', 'INSPECTION', 'فحص'], ['installation', 'INSTALLATION', 'تركيب'], ['ppm', 'PPM', 'دورية'], ['repair', 'REPAIR', 'إصلاح']];
 // PPM visit: DF-PPM-2026-0001 → DF-SR-2026-0001; other visits keep their type so numbers never repeat: DF-ESR-2026-0001 → DF-SR-ESR-2026-0001
 R.serviceNo = rep => { if ((DF.isSimple && DF.isSimple(rep)) || rep.type === 'service') return DF.repNo(rep) || 'SR'; const no = String(DF.repNo(rep) || ''); if (!no) return 'SR'; if (rep.type === 'ppm' || /-PPM-/i.test(no)) return no.replace(/-PPM-/i, '-SR-'); const m = no.match(/^([^-]+)-([A-Za-z]+)-(.+)$/); return m ? `${m[1]}-SR-${m[2]}-${m[3]}` : no + '-SR'; };
-R.reportWord = rep => ({ flowtest: 'Flow test report', service: 'Service report', ppm: 'PPM report', emergency: 'Emergency report', installation: 'Installation report', repair: 'Repair report' })[rep.type] || 'Report';
+R.reportWord = rep => ({ technical: 'Technical report', flowtest: 'Flow test report', service: 'Service report', ppm: 'PPM report', emergency: 'Emergency report', installation: 'Installation report', repair: 'Repair report' })[rep.type] || 'Report';
 async function arabicFont(doc) {
   const AR = /[؀-ۿ]/;
   const b64 = async u => { const buf = new Uint8Array(await (await fetch(u)).arrayBuffer()); let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000)); return btoa(s); };

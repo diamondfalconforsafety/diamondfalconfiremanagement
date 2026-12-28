@@ -30,7 +30,7 @@ function systemsOf(rep) {
 function renderedText(rep, systems) {
   const names = R().SERVICE_SYSTEMS.filter(x => systems.includes(x[0]) && x[0] !== 'other').map(x => x[1].toLowerCase().replace(/\b\w/g, c => c.toUpperCase()).replace(/\(Fm-200\)/, '(FM-200)'));
   const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0] || 'fire safety systems';
-  const what = { flowtest: 'a fire pump flow meter test', ppm: 'Planned Preventive Maintenance (PPM)', emergency: 'an emergency call-out', installation: 'installation work', repair: 'repair work' }[rep.type] || 'inspection';
+  const what = { technical: 'a diagnosis test', flowtest: 'a fire pump flow meter test', ppm: 'Planned Preventive Maintenance (PPM)', emergency: 'an emergency call-out', installation: 'installation work', repair: 'repair work' }[rep.type] || 'inspection';
   const defs = rep.defects || [];
   let t = `Site visited for ${what} of the ${list}.`;
   // Emergency / Installation / Repair: the work written in the form

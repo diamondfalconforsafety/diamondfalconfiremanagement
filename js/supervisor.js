@@ -35,8 +35,8 @@ const feedText = e => {
   if (e.kind === 'return') return L(`Report ${no} returned to ${tech} for correction`, `أُعيد التقرير ${no} إلى ${tech} للتصحيح`);
   return no;
 };
-const TYPE = { flowtest: 'Flow Test', service: 'Service', ppm: 'PPM', emergency: 'Emergency', installation: 'Installation', repair: 'Repair' };
-const TYPE_AR = { flowtest: 'اختبار التدفق', service: 'الخدمة', ppm: 'الصيانة الدورية', emergency: 'الطوارئ', installation: 'التركيب', repair: 'الإصلاح' };
+const TYPE = { technical: 'Technical', flowtest: 'Flow Test', service: 'Service', ppm: 'PPM', emergency: 'Emergency', installation: 'Installation', repair: 'Repair' };
+const TYPE_AR = { technical: 'تقرير فني', flowtest: 'اختبار التدفق', service: 'الخدمة', ppm: 'الصيانة الدورية', emergency: 'الطوارئ', installation: 'التركيب', repair: 'الإصلاح' };
 let queue = [], unwatch = null, seenQueue = null, qErr = null;
 const notices = () => { try { return [...DF.Cloud._mem().notices.values()].sort((a, b) => (b.at || '').localeCompare(a.at || '')); } catch { return []; } };
 
@@ -242,7 +242,7 @@ DF.route('/sv/user/:uid', async ({ uid }) => {
 }, { nav: 'sv_users' });
 
 // ------------------------------------------------------------------ supervisor: report library (every report of every account, by folder)
-const FOLDERS = [['ppm', 'PPM'], ['service', 'Service'], ['flowtest', 'Flow Test'], ['emergency', 'Emergency'], ['installation', 'Installation'], ['repair', 'Repair']];
+const FOLDERS = [['ppm', 'PPM'], ['service', 'Service'], ['flowtest', 'Flow Test'], ['technical', 'Technical'], ['emergency', 'Emergency'], ['installation', 'Installation'], ['repair', 'Repair']];
 const hasSvc = r => { if (r.type === 'service') return true; const v = (r.header || {}).service; return !!(v && Object.keys(v).length) && !DF.isSimple(r); };
 let libCache = null;
 DF.route('/sv/library', async ({ params }) => {

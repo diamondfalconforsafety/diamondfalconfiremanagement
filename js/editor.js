@@ -15,6 +15,7 @@ function newSection(tpl, extra = {}) {
   const s = { key: uid(), template: tpl.key, mode: tpl.mode, title: def.title || tpl.name, def, comments: '', ...extra };
   if (tpl.mode === 'table') s.rows = s.rows || [];
   if (tpl.mode === 'checklist') { s.answers = s.answers || {}; s.fields = s.fields || {}; s.unit = s.unit || ''; }
+  if (tpl.mode === 'technical') { s.tech = s.tech || { kind: def.kind }; s.findings = s.findings || []; } // 3.18
   if (def.flowTest) { s.flow = s.flow || {}; s.fields.flow_unit = s.fields.flow_unit || 'GPM'; s.fields.pressure_unit = s.fields.pressure_unit || 'bar'; } // 3.18
   if (tpl.mode === 'form') { s.values = s.values || {}; s.lines = s.lines || {}; s.answers = s.answers || {}; }
   return s;
@@ -42,11 +43,13 @@ function rowDefects(sec, row) {
 }
 function sectionDefects(sec) {
   if (sec.mode === 'table') return (sec.rows || []).filter(r => rowDefects(sec, r)).length;
+  if (sec.mode === 'technical' && DF.Tech) { const c = DF.Tech.calc({ sections: [sec] }); return c ? c.F.length : 0; }
   if (sec.mode === 'checklist') return (sec.def.items || []).filter(it => DFItem.bad(sec.def, it, sec.answers[it.id])).length + (sec.def.flowTest && window.DFFlow ? DFFlow.calc(sec).issues.length : 0);
   return 0;
 }
 function sectionProgress(sec) {
   if (sec.mode === 'table') { const checks = (sec.def.columns || []).filter(c => c.type === 'check'); const done = (sec.rows || []).filter(r => checks.every(c => r[c.key])).length; return `${done}/${(sec.rows || []).length} items complete`; }
+  if (sec.mode === 'technical') return `${(sec.findings || []).length} finding(s)`;
   if (sec.mode === 'checklist') { const n = (sec.def.items || []).length; const d = (sec.def.items || []).filter(it => sec.answers[it.id] && sec.answers[it.id].value).length; if (sec.def.flowTest && window.DFFlow) { const c = DFFlow.calc(sec); return `${d}/${n} answered · ${c.entered}/3 test points`; } return `${d}/${n} answered`; }
   return '';
 }
@@ -54,6 +57,10 @@ DF.sectionDefects = sectionDefects;
 
 // ------------------------------------------------------------------ Editor
 const Ed = DF.Editor = { rep: null, dirty: false, pendingPhotos: [] };
+// 3.19: a photo taken offline has been uploaded – show it as a normal photo (not “waiting”) without reopening the report
+Ed.onPhotoSynced = (it, rid, out) => { const r = Ed.rep; if (!r) return; const i = Ed.pendingPhotos.findIndex(p => p._q === it.id); if (i >= 0) Ed.pendingPhotos.splice(i, 1);
+  if (r.id === rid && Array.isArray(out)) { out.forEach(a => { if (!r.attachments.some(x => x.id === a.id)) r.attachments.push(a); }); if (document.getElementById('sections')) renderSections(); if (document.getElementById('photoCard')) renderPhotos(); } };
+Ed.markDirty = (...a) => markDirty(...a); Ed.refreshHead = s => refreshSectionHead(s); Ed.photoArea = (...a) => photoArea(...a); // 3.18: used by the technical report
 function markDirty() {
   Ed.dirty = true; const b = $('#saveBtn'); if (b) b.classList.add('primary');
   const st = $('#saveState'); if (st) st.textContent = 'Unsaved changes';
@@ -101,8 +108,9 @@ DF.route('/new/:type', async ({ type, params }) => {
   const formTpl = S.templates.find(t => t.scope === type && t.mode === 'form');
   const defaults = ['fire_extinguisher', 'hose_reel', 'fire_alarm', 'fire_pumps', 'clean_agent'];
   const preSite = params.get('site_id');
-  $('#page').innerHTML = `<div class="page-h"><a class="btn ghost icon" href="#/reports/${type}">${ic('back')}</a><div><h1>New ${TYPE_LABEL[type]}${ppm || type === 'service' ? '' : ' Report'}</h1><div class="sub">Step 1 – General information</div></div></div>
+  $('#page').innerHTML = `<div class="page-h"><a class="btn ghost icon" href="#/reports/${type}">${ic('back')}</a><div><h1>New ${TYPE_LABEL[type]}${ppm || type === 'service' || type === 'technical' ? '' : ' Report'}</h1><div class="sub">Step 1 – General information</div></div></div>
   <form class="card" id="nf"><div class="card-b stack"><div class="msg"></div>
+    ${type === 'technical' ? `<div class="field"><label class="f">Technical report for · التقرير الفني لـ</label><div class="tr-kinds">${[['fire_alarm', 'Fire alarm system', 'نظام إنذار الحريق', 'bell'], ['fire_pumps', 'Fire pumps', 'مضخات الحريق', 'flow']].map(([k, en, ar, icn], i) => `<label class="tr-kind"><input type="radio" name="tech_kind" value="${k}" ${(params.get('kind') || 'fire_alarm') === k ? 'checked' : ''}><span>${ic(icn)}<b>${en}</b><small>${ar}</small></span></label>`).join('')}</div></div>` : ''}
     <div class="grid g2"><div class="field"><label class="f">Client / Company</label><input class="inp" id="clientName" name="client_name" placeholder="Type client or company name"></div>
     <div class="field"><label class="f">Site Name *</label><input class="inp" id="siteName" name="site_name" required placeholder="Type site name"></div></div>
     <div class="field"><label class="f">Site Location / Address</label><input class="inp" name="site_location"></div>
@@ -149,7 +157,7 @@ DF.route('/new/:type', async ({ type, params }) => {
       const open = await DF.findOpenReport(fd.site_id, type);
       if (open === false) return;
       if (open && open !== 'new') return DF.go('/report/' + open.id);
-      const { site_id, title, prefill, use_checklist, ...header } = fd; header.signatures = {};
+      const { site_id, title, prefill, use_checklist, tech_kind, ...header } = fd; header.signatures = {};
       const st = S.sites.find(x => x.id === +site_id);
       const how = ppm && DF.Team ? await DF.Team.askMode() : 'alone'; if (!how) return; const team = how === 'team' ? { team: { mode: 'none', members: [] } } : {}; const tq = how === 'team' ? '?team=setup' : '';
       if (ppm && use_checklist && st && st.checklist_id) { // made from the site checklist
@@ -172,6 +180,7 @@ DF.route('/new/:type', async ({ type, params }) => {
           }
           if (!added) sections.push(newSection(tpl));
         }
+      } else if (type === 'technical') { sections = [newSection(DF.tpl('technical_' + (tech_kind === 'fire_pumps' ? 'fire_pumps' : 'fire_alarm')))]; // 3.18: one system per technical report
       } else if (type === 'flowtest') { const ft = DF.tpl('fire_pump_flow_test'); const s = newSection(ft, { unit: 'Fire Pump 1' }); s.fields.pump_no = 'Fire Pump 1'; // 3.18: flow test on its own – pump details come from the last test of this site
         try { const prev = await api('GET', `/api/reports/previous?site_id=${site_id}&template=fire_pump_flow_test&type=flowtest`); if (prev.found && prev.sections.length) { sections = prev.sections.map(ps => newSection(ft, { unit: ps.unit, fields: { ...(ps.fields || {}) } })); } } catch {}
         if (!sections.length) sections = [s];
@@ -207,6 +216,8 @@ DF.route('/report/:id', async ({ id, params }) => {
   if (!rep.can || !rep.can.edit) return DF.go(`/report/${id}/view`);
   DF.shell(rep.type === 'ppm' || rep.type === 'checklist' ? 'ppm' : rep.type);
   Ed.rep = rep; Ed.dirty = false; Ed.pendingPhotos = []; Ed.base = rep._serverSnap || snap(rep); delete rep._serverSnap; startSync();
+  // 3.19: photos taken offline (still waiting in the phone's queue) are shown again after the app is reopened
+  DF.Outbox.all().then(items => { const mine = items.filter(i => i.kind === 'photo' && ((rep.id && i.reportId === rep.id) || (rep.localId && i.localId === rep.localId)) && i.blob); if (!mine.length || Ed.rep !== rep) return; mine.forEach(i => { if (!Ed.pendingPhotos.some(x => x._q === i.id)) Ed.pendingPhotos.push({ _q: i.id, row_key: i.row_key, url: URL.createObjectURL(i.blob), description: i.description || '' }); }); if (DF.Tech && rep.type === 'technical') { const b = document.querySelector('.tr-wrap'); if (b) renderSections(); } }).catch(() => {});
   // a site checklist made before an app update gets the improved checklist layout (saved like any change)
   if (rep.type === 'checklist' && DF.Local && DF.Local.upDefs && DF.Local.upDefs(rep.sections)) setTimeout(() => { if (Ed.rep === rep) markDirty(); }, 0);
   DF.setLeaveGuard(async () => { if (Ed.dirty && Ed.rep.id) { await save({ silent: true }); if (!Ed.dirty) return true; } return !Ed.dirty || await confirmDlg('You have unsaved changes. Leave without saving? (A copy is kept on this device.)', { ok: 'Leave', danger: true }); });
@@ -232,9 +243,9 @@ function renderEditor() {
     ${CL ? `<div class="alert info cl-note">${ic('tpl')}<div><b>Site checklist – ${esc(r.site_name || '')}</b><div class="small">This is the site's equipment list only – no results are entered here. Add, change or remove equipment here. To inspect, tap “Start this month's report” and tick OK / not OK in the report.</div><div class="xs" style="margin-top:6px"><span>Made by</span> <b class="no-tr">${esc(r.header.made_by || r.created_by_name || '')}</b>${r.header.made_by ? ` · <span>received by</span> <b class="no-tr">${esc(r.created_by_name || '')}</b>` : ''}${r.updated_by_name && r.updated_by_name !== r.created_by_name ? ` · <span>last change by</span> <b class="no-tr">${esc(r.updated_by_name)}</b>` : ''}${!window.DF_LOCAL || window.DF_CLOUD ? ' · <span>shared with your whole team</span>' : ''}</div>
       <div class="row" style="margin-top:10px"><button class="btn primary lg" id="startBtn2">${ic('copy')} <span>Start this month's report</span></button><button class="btn lg" id="shareCl">${ic('share')} <span>Share checklist</span></button><button class="btn lg" id="impBtn2">${ic('upload')} <span>Import old report (PDF)</span></button></div></div></div>` : ''}
     ${!CL && DF.Simple ? DF.Simple.editorButton(r) : ''}<div class="card sec-card" id="genCard"></div>
-    ${!CL && r.sections.length ? `<div class="card allok-card"><div class="card-b row" style="gap:10px;align-items:center"><button class="btn ok lg" id="allOkAll">${ic('check')} <span>Mark everything OK</span></button><div class="small muted grow" style="min-width:180px">Sets every empty box in all sections to ✓ OK / Yes. Then change only the items with a problem.</div></div></div>` : ''}
+    ${!CL && r.sections.length && r.type !== 'technical' ? `<div class="card allok-card"><div class="card-b row" style="gap:10px;align-items:center"><button class="btn ok lg" id="allOkAll">${ic('check')} <span>Mark everything OK</span></button><div class="small muted grow" style="min-width:180px">Sets every empty box in all sections to ✓ OK / Yes. Then change only the items with a problem.</div></div></div>` : ''}
     <div id="sections"></div>
-    <div class="card" style="border-style:dashed;margin-bottom:16px"><div class="card-b row" style="justify-content:center"><button class="btn navy" id="addSec">${ic('plus')} Add inspection section</button>${(r.type === 'ppm' || CL) && r.sections.some(x => x.mode === 'table' && x.template !== 'fire_pumps' && DF.liveCols(x).some(c => c.type === 'code')) ? `<button class="btn" id="scanAny">${ic('qr')} Scan any equipment</button>` : ''}</div></div>
+    <div class="card ${r.type === 'technical' ? 'hidden' : ''}" style="border-style:dashed;margin-bottom:16px"><div class="card-b row" style="justify-content:center"><button class="btn navy" id="addSec">${ic('plus')} Add inspection section</button>${(r.type === 'ppm' || CL) && r.sections.some(x => x.mode === 'table' && x.template !== 'fire_pumps' && DF.liveCols(x).some(c => c.type === 'code')) ? `<button class="btn" id="scanAny">${ic('qr')} Scan any equipment</button>` : ''}</div></div>
     <div class="card sec-card ${CL ? 'hidden' : ''}" id="photoCard"></div>
     <div class="card sec-card ${CL ? 'hidden' : ''}" id="sigCard"></div>
     ${r.id ? `<div class="small muted" style="text-align:center;padding:10px">Created ${fmtDate(r.created_at, true)} by ${esc(r.created_by_name || '')} · Last updated ${fmtDate(r.updated_at, true)}${r.updated_by_name ? ' by ' + esc(r.updated_by_name) : ''} · Version ${r.version}</div>` : ''}`;
@@ -588,6 +599,7 @@ function sectionCard(sec, idx) {
   const body = $('.sec-body', el);
   if (sec.mode === 'table') renderTable(sec, body);
   else if (sec.mode === 'checklist') renderChecklist(sec, body);
+  else if (sec.mode === 'technical' && DF.Tech) DF.Tech.render(sec, body); // 3.18
   else renderForm(sec, body);
   const sameKind = Ed.rep.sections.filter(x => x.template === sec.template);
   if (sec.def.repeatable && sameKind[sameKind.length - 1] === sec && (sec.template === 'fire_alarm' || sec.template === 'fire_pumps' || sec.template === 'fire_telephone_panel' || sec.template === 'fire_pump_flow_test')) {
@@ -1023,7 +1035,7 @@ async function uploadPhotos(files, ctx) {
     try { const out = await api('POST', `/api/reports/${r.id}/attachments`, fd); r.attachments.push(...out); toast(`${out.length} photo(s) uploaded`); return; }
     catch (e) { if (e.status !== 0) return toast(e.message, 'err'); }
   }
-  for (const f of list) { await DF.Outbox.add({ kind: 'photo', reportId: r.id || null, localId: r.id ? null : r.localId, blob: f, name: f.name, section_key: ctx.section_key, row_key: ctx.row_key, equipment_code: ctx.equipment_code, description: ctx.description }); Ed.pendingPhotos.push({ row_key: ctx.row_key, url: URL.createObjectURL(f), description: ctx.description }); }
+  for (const f of list) { const qid = await DF.Outbox.add({ kind: 'photo', reportId: r.id || null, localId: r.id ? null : r.localId, blob: f, name: f.name, section_key: ctx.section_key, row_key: ctx.row_key, equipment_code: ctx.equipment_code, description: ctx.description }); Ed.pendingPhotos.push({ _q: qid, row_key: ctx.row_key, url: URL.createObjectURL(f), description: ctx.description }); }
   toast('Offline – photos stored on this device and will upload automatically', 'warn', 4500);
 }
 function renderPhotos() {
