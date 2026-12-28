@@ -57,6 +57,32 @@ R.custSig = custSig;
 // the engineer signs once: the Service Report signature is reused on the PPM report when the PPM itself is not signed
 function staffSig(rep) { const h = rep.header || {}; const s = (h.signatures || {}).staff || {}; const d = (h.service || {}).df || {}; return s.img || !d.img ? { s } : { s: d, note: `Signed on Service Report ${R.serviceNo(rep)}` }; }
 R.staffSig = staffSig;
+// 3.18: fire pump flow meter test – readings table + pump curve (HTML)
+function flowTableHtml(s) {
+  const c = DFFlow.calc(s); if (!c.entered) return '';
+  const cell = v => v == null ? '' : esc(String(v));
+  let h = `<table><thead><tr><th>Point</th><th>Flow (${esc(c.fu)})</th><th>Suction</th><th>Discharge</th><th>Net</th><th>NFPA limit</th><th>rpm</th><th>Amps</th><th style="width:70px">Result</th></tr></thead><tbody>${c.pts.map(p => `<tr><td>${esc(p.name)}</td><td class="c">${p.id === 'p0' ? '0' : cell(p.f)}</td><td class="c">${p.s == null ? '' : p.s + ' ' + esc(c.pu)}</td><td class="c">${p.d == null ? '' : p.d + ' ' + esc(c.pu)}</td><td class="c"><b>${p.net == null ? '' : p.net + ' ' + esc(c.pu)}</b></td><td class="c">${esc(p.limTxt)}</td><td class="c">${cell(p.rpm)}</td><td class="c">${cell(p.a)}</td><td class="c ${p.pass === true ? 'ok' : p.pass === false ? 'no' : ''}">${p.pass === true ? 'Pass' : p.pass === false ? 'Fail' : ''}</td></tr>`).join('')}</tbody></table>`;
+  h += `<div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap;margin:6px 0">${flowSvg(c)}<table style="flex:1;min-width:200px;margin:0"><tbody><tr><td class="k">Overall result</td><td class="${c.overall === 'Satisfactory' ? 'ok' : c.overall === 'Unsatisfactory' ? 'no' : ''}"><b>${esc(c.overall)}</b>${c.issues.length ? ' – ' + esc(c.issues.join('; ')) : c.overall === 'Satisfactory' ? ' – pump meets NFPA 20 limits at all 3 points' : ''}</td></tr></tbody></table></div>`;
+  return h;
+}
+function flowCurve(c) { // points in drawing units 0..1 for the pump curve (x = flow, y = net pressure)
+  const rq = c.rq || Math.max(1, ...c.pts.map(p => p.f || 0)) / 1.5 || 1, rp = c.rp || Math.max(1, ...c.pts.map(p => p.net || 0));
+  const xmax = rq * 1.5, ymax = Math.max(rp * 1.5, ...c.pts.map(p => p.net || 0)) * 1.05;
+  const X = f => Math.max(0, Math.min(1, (f || 0) / xmax)), Y = v => Math.max(0, Math.min(1, v / ymax));
+  const test = c.pts.filter(p => p.net != null).map(p => [X(p.id === 'p0' ? 0 : p.f != null ? p.f : rq * p.pct / 100), Y(p.net)]);
+  const lim = c.rp ? c.pts.map(p => [X(rq * p.pct / 100), Y(p.lim)]) : [];
+  return { test, lim, xmax, ymax, rq };
+}
+function flowSvg(c) {
+  const k = flowCurve(c), w = 320, h = 170, L = 38, B = 22, T = 8, R = 10, X = x => L + x * (w - L - R), Y = y => h - B - y * (h - B - T);
+  const pl = a => a.map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join(' ');
+  const xt = [0, k.rq, k.rq * 1.5].map(f => `<text x="${X(f / k.xmax).toFixed(1)}" y="${h - 9}" font-size="8" text-anchor="middle" fill="#556">${Math.round(f)}</text>`).join('');
+  const yt = [0, k.ymax / 2, k.ymax].map(v => `<text x="${L - 4}" y="${(Y(v / k.ymax) + 3).toFixed(1)}" font-size="8" text-anchor="end" fill="#556">${Math.round(v * 10) / 10}</text>`).join('');
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="border:1px solid #d6dbe5;background:#fff;max-width:100%"><line x1="${L}" y1="${h - B}" x2="${w - R}" y2="${h - B}" stroke="#889"/><line x1="${L}" y1="${T}" x2="${L}" y2="${h - B}" stroke="#889"/>
+    ${k.lim.length ? `<polyline points="${pl(k.lim)}" fill="none" stroke="#c8102e" stroke-dasharray="5 4"/>` : ''}<polyline points="${pl(k.test)}" fill="none" stroke="#1f6feb" stroke-width="2"/>${k.test.map(([x, y]) => `<circle cx="${X(x).toFixed(1)}" cy="${Y(y).toFixed(1)}" r="3.2" fill="#1f6feb"/>`).join('')}${xt}${yt}
+    <text x="${(w + L) / 2}" y="${h - 1}" font-size="8" text-anchor="middle" fill="#334">Flow (${esc(c.fu)})</text><text x="9" y="${h / 2}" font-size="8" fill="#334" text-anchor="middle" transform="rotate(-90 9 ${h / 2})">Net pressure (${esc(c.pu)})</text>
+    <line x1="${w - 120}" y1="14" x2="${w - 106}" y2="14" stroke="#1f6feb" stroke-width="2"/><text x="${w - 102}" y="17" font-size="8">Test</text><line x1="${w - 72}" y1="14" x2="${w - 58}" y2="14" stroke="#c8102e" stroke-dasharray="4 3"/><text x="${w - 54}" y="17" font-size="8">NFPA limit</text></svg>`;
+}
 function defectsOf(rep) {
   if (rep.defects && rep.defects.length) return rep.defects;
   return [];
@@ -98,7 +124,7 @@ R.html = function (rep, company, photoSrc) {
   }
   rep.sections.forEach(s => {
     const d = s.def;
-    h += `<div class="sec-block ${rep.type === 'ppm' ? 'new-page' : ''}"><div class="sec-title">${esc(sectionLabel(s).toUpperCase())}<span>${esc(d.standard || '')}</span></div>`;
+    h += `<div class="sec-block ${rep.type === 'ppm' || rep.type === 'flowtest' ? 'new-page' : ''}"><div class="sec-title">${esc(sectionLabel(s).toUpperCase())}<span>${esc(d.standard || '')}</span></div>`;
     if (s.mode === 'table' && d.transpose) {
       const rows = s.rows || [];
       const gs = groupsOf(s, rows);
@@ -120,6 +146,7 @@ R.html = function (rep, company, photoSrc) {
         const g = it.group && it.group !== lastG ? `<tr class="grp"><td colspan="4">${esc(it.group)}</td></tr>` : ''; lastG = it.group;
         const v = it.readings ? DFItem.readingText(it, a) : (a.value || ''); const cl = !v ? '' : it.readings ? 'rd' : DFItem.bad(d, it, a) ? 'no' : /n\/?a|not app/i.test(v) ? 'na' : 'ok';
         return `${g}<tr><td class="c">${n}</td><td>${esc(it.text)}</td><td class="c ${cl}">${esc(v)}</td><td>${esc(DFItem.remarks(it, a))}</td></tr>`; }).join('')}</tbody></table>`;
+      if (d.flowTest && window.DFFlow) h += flowTableHtml(s);
       if (s.corrective) h += `<div class="comments"><b>Corrective actions:</b> ${esc(s.corrective)}</div>`;
     } else {
       (d.groups || []).forEach(g => { const fs = g.fields; h += `<table class="info"><tbody><tr><td colspan="4" style="background:#e6eaf2;font-weight:700">${esc(g.title)}</td></tr>${fs.map(f => `<tr><td class="k">${esc(f.label)}</td><td colspan="3" style="white-space:pre-wrap">${esc(fmtDT(valTxt((s.values || {})[f.key])))}</td></tr>`).join('')}</tbody></table>`; });
@@ -271,6 +298,22 @@ R.buildPdf = async function (rep, company, photoUrl) {
         body.push([++n, it.text, it.readings ? DFItem.readingText(it, a) : (a.value || ''), DFItem.remarks(it, a)]); rowItem.push([it, a]); });
       table({ head: [['Sr.', 'Description', 'Result', 'Remarks']], body, columnStyles: { 0: { halign: 'center', cellWidth: 8 }, 2: { halign: 'center', cellWidth: 24 }, 3: { cellWidth: land ? 70 : 45 } },
         didParseCell: d2 => { if (d2.section !== 'body' || d2.column.index !== 2 || d2.cell.colSpan > 1) return; const v = d2.cell.raw; if (!v) return; const ia = rowItem[d2.row.index] || []; if (ia[0] && ia[0].readings) { d2.cell.styles.fontStyle = 'bold'; return; } if (!DFItem.bad(d, ia[0], { value: v })) { if (!/n\/?a|not app/i.test(v)) { d2.cell.styles.textColor = [13, 122, 82]; d2.cell.styles.fontStyle = 'bold'; } } else { d2.cell.styles.textColor = [196, 38, 29]; d2.cell.styles.fillColor = [253, 236, 234]; d2.cell.styles.fontStyle = 'bold'; } } });
+      if (d.flowTest && window.DFFlow) { const c = DFFlow.calc(s); if (c.entered) { // 3.18: readings + pump curve
+        table({ head: [['Point', `Flow (${c.fu})`, 'Suction', 'Discharge', 'Net', 'NFPA limit', 'rpm', 'Amps', 'Result']], body: c.pts.map(p => [p.name, p.id === 'p0' ? '0' : (p.f == null ? '' : String(p.f)), p.s == null ? '' : `${p.s} ${c.pu}`, p.d == null ? '' : `${p.d} ${c.pu}`, p.net == null ? '' : `${p.net} ${c.pu}`, p.lim == null ? '' : `${p.max ? 'max' : 'min'} ${p.lim} ${c.pu}`, p.rpm == null ? '' : String(p.rpm), p.a == null ? '' : String(p.a), p.pass === true ? 'Pass' : p.pass === false ? 'Fail' : '']),
+          columnStyles: { 0: { cellWidth: 28 } }, didParseCell: d2 => { if (d2.section !== 'body') return; if (d2.column.index >= 1) d2.cell.styles.halign = 'center'; if (d2.column.index === 4) d2.cell.styles.fontStyle = 'bold'; if (d2.column.index === 8) { const v = d2.cell.raw; if (v === 'Pass') { d2.cell.styles.textColor = [13, 122, 82]; d2.cell.styles.fontStyle = 'bold'; } if (v === 'Fail') { d2.cell.styles.textColor = [196, 38, 29]; d2.cell.styles.fillColor = [253, 236, 234]; d2.cell.styles.fontStyle = 'bold'; } } } });
+        const gh = 52, gw = 92; if (y + gh + 6 > H - BOT) { doc.addPage(); y = TOP; contBar(); y = TOP + (cont ? 7 : 0); }
+        const k = flowCurve(c), L = M + 11, B = y + gh - 7, Tt = y + 3, Rr = M + gw, X = x => L + x * (Rr - L), Y = v => B - v * (B - Tt);
+        doc.setDrawColor(154, 163, 181); doc.setLineWidth(0.2); doc.rect(M, y, gw + 2, gh); doc.setDrawColor(120); doc.line(L, B, Rr, B); doc.line(L, Tt, L, B);
+        doc.setFontSize(6); doc.setTextColor(80); [0, k.rq, k.rq * 1.5].forEach(f => doc.text(String(Math.round(f)), X(f / k.xmax), B + 3, { align: 'center' })); [0, k.ymax / 2, k.ymax].forEach(v => doc.text(String(Math.round(v * 10) / 10), L - 1.5, Y(v / k.ymax) + 1, { align: 'right' }));
+        doc.text(`Flow (${c.fu})`, (L + Rr) / 2, B + 6, { align: 'center' }); { const lb = `Net pressure (${c.pu})`; doc.text(lb, M + 3.5, (Tt + B) / 2 + doc.getTextWidth(lb) / 2, { angle: 90 }); }
+        if (k.lim.length) { doc.setDrawColor(200, 16, 46); doc.setLineDashPattern([1.5, 1.2], 0); for (let i = 1; i < k.lim.length; i++) doc.line(X(k.lim[i - 1][0]), Y(k.lim[i - 1][1]), X(k.lim[i][0]), Y(k.lim[i][1])); doc.setLineDashPattern([], 0); }
+        doc.setDrawColor(31, 111, 235); doc.setLineWidth(0.6); for (let i = 1; i < k.test.length; i++) doc.line(X(k.test[i - 1][0]), Y(k.test[i - 1][1]), X(k.test[i][0]), Y(k.test[i][1])); doc.setFillColor(31, 111, 235); k.test.forEach(([a, b]) => doc.circle(X(a), Y(b), 0.9, 'F'));
+        doc.setLineWidth(0.2); doc.setFontSize(6.2); doc.setTextColor(31, 111, 235); doc.text('Test', Rr - 30, Tt + 2); doc.setTextColor(200, 16, 46); doc.text('NFPA limit', Rr - 20, Tt + 2); doc.setTextColor(20);
+        const ox = M + gw + 6, ow = W - M - ox; const ok = c.overall === 'Satisfactory'; doc.setFontSize(8.5); doc.setFont('helvetica', 'bold'); doc.text('Overall result', ox, y + 5);
+        doc.setTextColor(...(ok ? [13, 122, 82] : c.overall === 'Unsatisfactory' ? [196, 38, 29] : [80, 80, 80])); doc.setFontSize(10); doc.text(c.overall, ox, y + 11); doc.setTextColor(20); doc.setFont('helvetica', 'normal'); doc.setFontSize(7.6);
+        doc.text(c.issues.length ? c.issues.join('\n') : ok ? 'Pump meets NFPA 20 limits at all 3 points.' : '', ox, y + 16, { maxWidth: ow });
+        doc.setFontSize(6.6); doc.setTextColor(90); doc.text('Limits (NFPA 20): no flow max 140% of rated, 100% flow min 95%, 150% flow min 65%. Net pressure = discharge - suction.', ox, y + gh - 8, { maxWidth: ow }); doc.setTextColor(20);
+        y += gh + 4; } }
       note('Corrective actions:', s.corrective);
     } else {
       (d.groups || []).forEach(g => table({ head: [[{ content: g.title, colSpan: 2, styles: { halign: 'left' } }]], body: g.fields.map(f => [{ content: f.label, styles: { fontStyle: 'bold', fillColor: [243, 245, 249], cellWidth: 55 } }, fmtDT(valTxt((s.values || {})[f.key]))]), styles: { fontSize: 8.2, cellPadding: 1.6, lineColor: [154, 163, 181], lineWidth: 0.15, textColor: 20 } }));
@@ -349,7 +392,7 @@ R.SERVICE_SYSTEMS = [['fire_alarm', 'FIRE ALARM SYSTEM', 'نظام الإنذا�
 R.SERVICE_ACTIVITIES = [['emergency', 'EMERGENCY', 'طارئة'], ['test', 'TEST', 'اختبار'], ['inspection', 'INSPECTION', 'فحص'], ['installation', 'INSTALLATION', 'تركيب'], ['ppm', 'PPM', 'دورية'], ['repair', 'REPAIR', 'إصلاح']];
 // PPM visit: DF-PPM-2026-0001 → DF-SR-2026-0001; other visits keep their type so numbers never repeat: DF-ESR-2026-0001 → DF-SR-ESR-2026-0001
 R.serviceNo = rep => { if ((DF.isSimple && DF.isSimple(rep)) || rep.type === 'service') return DF.repNo(rep) || 'SR'; const no = String(DF.repNo(rep) || ''); if (!no) return 'SR'; if (rep.type === 'ppm' || /-PPM-/i.test(no)) return no.replace(/-PPM-/i, '-SR-'); const m = no.match(/^([^-]+)-([A-Za-z]+)-(.+)$/); return m ? `${m[1]}-SR-${m[2]}-${m[3]}` : no + '-SR'; };
-R.reportWord = rep => ({ service: 'Service report', ppm: 'PPM report', emergency: 'Emergency report', installation: 'Installation report', repair: 'Repair report' })[rep.type] || 'Report';
+R.reportWord = rep => ({ flowtest: 'Flow test report', service: 'Service report', ppm: 'PPM report', emergency: 'Emergency report', installation: 'Installation report', repair: 'Repair report' })[rep.type] || 'Report';
 async function arabicFont(doc) {
   const AR = /[؀-ۿ]/;
   const b64 = async u => { const buf = new Uint8Array(await (await fetch(u)).arrayBuffer()); let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000)); return btoa(s); };

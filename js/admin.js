@@ -142,7 +142,7 @@ DF.route('/admin/permissions', async () => {
 // ------------------------------------------------------------------ templates
 DF.route('/admin/templates', async () => {
   const list = await api('GET', '/api/templates?all=1');
-  const scopeL = { ppm: 'PPM', emergency: 'Emergency', installation: 'Installation', repair: 'Repair' };
+  const scopeL = { flowtest: 'Fire Pump Flow Test', ppm: 'PPM', emergency: 'Emergency', installation: 'Installation', repair: 'Repair' };
   $('#page').innerHTML = `<div class="page-h"><div><h1>Inspection Templates</h1><div class="sub">Add or change fields, checklist items and dropdown options without changing the software. Changes apply to new report sections.</div></div><button class="btn primary right" id="tAdd">${ic('plus')} New template</button></div>
     <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Template</th><th>Used in</th><th>Layout</th><th>Size</th><th>Status</th><th></th></tr></thead><tbody>${list.map(t => `<tr class="click" data-id="${t.id}"><td><b>${esc(t.name)}</b><div class="xs muted">${esc(t.definition.standard || '')}</div></td><td><span class="badge ${t.scope}">${scopeL[t.scope]}</span></td><td>${t.mode}</td>
       <td class="small">${t.mode === 'table' ? t.definition.columns.length + ' columns' : t.mode === 'checklist' ? t.definition.items.length + ' items' : (t.definition.groups || []).reduce((a, g) => a + g.fields.length, 0) + ' fields'}</td><td><span class="badge ${t.active ? 'active' : 'suspended'}">${t.active ? 'active' : 'hidden'}</span></td><td>${ic('edit')}</td></tr>`).join('')}</tbody></table></div></div>`;

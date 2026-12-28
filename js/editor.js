@@ -15,6 +15,7 @@ function newSection(tpl, extra = {}) {
   const s = { key: uid(), template: tpl.key, mode: tpl.mode, title: def.title || tpl.name, def, comments: '', ...extra };
   if (tpl.mode === 'table') s.rows = s.rows || [];
   if (tpl.mode === 'checklist') { s.answers = s.answers || {}; s.fields = s.fields || {}; s.unit = s.unit || ''; }
+  if (def.flowTest) { s.flow = s.flow || {}; s.fields.flow_unit = s.fields.flow_unit || 'GPM'; s.fields.pressure_unit = s.fields.pressure_unit || 'bar'; } // 3.18
   if (tpl.mode === 'form') { s.values = s.values || {}; s.lines = s.lines || {}; s.answers = s.answers || {}; }
   return s;
 }
@@ -41,12 +42,12 @@ function rowDefects(sec, row) {
 }
 function sectionDefects(sec) {
   if (sec.mode === 'table') return (sec.rows || []).filter(r => rowDefects(sec, r)).length;
-  if (sec.mode === 'checklist') return (sec.def.items || []).filter(it => DFItem.bad(sec.def, it, sec.answers[it.id])).length;
+  if (sec.mode === 'checklist') return (sec.def.items || []).filter(it => DFItem.bad(sec.def, it, sec.answers[it.id])).length + (sec.def.flowTest && window.DFFlow ? DFFlow.calc(sec).issues.length : 0);
   return 0;
 }
 function sectionProgress(sec) {
   if (sec.mode === 'table') { const checks = (sec.def.columns || []).filter(c => c.type === 'check'); const done = (sec.rows || []).filter(r => checks.every(c => r[c.key])).length; return `${done}/${(sec.rows || []).length} items complete`; }
-  if (sec.mode === 'checklist') { const n = (sec.def.items || []).length; const d = (sec.def.items || []).filter(it => sec.answers[it.id] && sec.answers[it.id].value).length; return `${d}/${n} answered`; }
+  if (sec.mode === 'checklist') { const n = (sec.def.items || []).length; const d = (sec.def.items || []).filter(it => sec.answers[it.id] && sec.answers[it.id].value).length; if (sec.def.flowTest && window.DFFlow) { const c = DFFlow.calc(sec); return `${d}/${n} answered · ${c.entered}/3 test points`; } return `${d}/${n} answered`; }
   return '';
 }
 DF.sectionDefects = sectionDefects;
@@ -171,6 +172,9 @@ DF.route('/new/:type', async ({ type, params }) => {
           }
           if (!added) sections.push(newSection(tpl));
         }
+      } else if (type === 'flowtest') { const ft = DF.tpl('fire_pump_flow_test'); const s = newSection(ft, { unit: 'Fire Pump 1' }); s.fields.pump_no = 'Fire Pump 1'; // 3.18: flow test on its own – pump details come from the last test of this site
+        try { const prev = await api('GET', `/api/reports/previous?site_id=${site_id}&template=fire_pump_flow_test&type=flowtest`); if (prev.found && prev.sections.length) { sections = prev.sections.map(ps => newSection(ft, { unit: ps.unit, fields: { ...(ps.fields || {}) } })); } } catch {}
+        if (!sections.length) sections = [s];
       } else if (formTpl && !DF.SIMPLE_TYPES.includes(type)) sections = [newSection(formTpl)]; // Emergency / Installation / Repair: simple one-page report, no long form
       const rep = { type, site_id: +site_id, title: title || null, header, sections, status: 'draft', version: 1, attachments: [], can: { edit: true, share: can('reports.share'), approve: can('reports.approve'), delete: can('reports.delete') } };
       try { const saved = await api('POST', '/api/reports', { type, site_id: +site_id, title: rep.title, header, sections, ...team }); Object.assign(rep, saved, { attachments: [], can: rep.can }); toast(`Report ${saved.report_no} created`); DF.go('/report/' + saved.id + (type === 'service' ? '/service' : tq)); }
@@ -555,12 +559,12 @@ function renderGeneral() {
 // ------------------------------------------------------------------ sections
 function addSectionDialog() {
   const r = Ed.rep;
-  const list = S.templates.filter(t => (t.scope === 'ppm' || t.scope === r.type) && !t.definition.retired);
+  const list = S.templates.filter(t => (r.type === 'flowtest' ? t.scope === 'flowtest' : (t.scope === 'ppm' || t.scope === r.type)) && !t.definition.retired);
   const m = modal({ title: 'Add inspection section', wide: true, foot: false,
     body: `<p class="small muted" style="margin-top:0">Choose the equipment / system to inspect. Checklists can be added more than once (e.g. one per building or pump).</p><div class="tpl-pick">${list.map(t => `<button data-k="${t.key}"><b>${esc(t.name)}</b><span>${t.mode === 'table' ? 'Equipment list' : t.mode === 'checklist' ? 'Checklist' : 'Service form'}${t.definition.standard ? ' · ' + esc(t.definition.standard) : ''}</span></button>`).join('')}</div>` });
   $$('[data-k]', m.el).forEach(b => b.onclick = async () => {
     m.close(); const tpl = DF.tpl(b.dataset.k); const s = newSection(tpl);
-    if (tpl.definition.repeatable) { const u = await promptDlg(tpl.name, { label: (tpl.definition.unitLabel || 'Building / Area') + ' (optional)', placeholder: tpl.definition.unitHint || 'e.g. Main Building', ok: 'Add' }); if (u === null) return; s.unit = u; if (tpl.key === 'fire_alarm' && u) s.fields.panel_name = u; s.fields = { area: u }; if (tpl.key === 'fire_telephone_panel' && u) s.fields.panel_location = u; }
+    if (tpl.definition.repeatable) { const u = await promptDlg(tpl.name, { label: (tpl.definition.unitLabel || 'Building / Area') + ' (optional)', placeholder: tpl.definition.unitHint || 'e.g. Main Building', ok: 'Add' }); if (u === null) return; s.unit = u; if (tpl.key === 'fire_alarm' && u) s.fields.panel_name = u; s.fields = { area: u }; if (tpl.key === 'fire_telephone_panel' && u) s.fields.panel_location = u; if (tpl.definition.flowTest) s.fields = { pump_no: u, flow_unit: 'GPM', pressure_unit: 'bar' }; }
     r.sections.push(s); markDirty(); renderSections();
     setTimeout(() => document.getElementById('sec-' + s.key).scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   });
@@ -586,7 +590,7 @@ function sectionCard(sec, idx) {
   else if (sec.mode === 'checklist') renderChecklist(sec, body);
   else renderForm(sec, body);
   const sameKind = Ed.rep.sections.filter(x => x.template === sec.template);
-  if (sec.def.repeatable && sameKind[sameKind.length - 1] === sec && (sec.template === 'fire_alarm' || sec.template === 'fire_pumps' || sec.template === 'fire_telephone_panel')) {
+  if (sec.def.repeatable && sameKind[sameKind.length - 1] === sec && (sec.template === 'fire_alarm' || sec.template === 'fire_pumps' || sec.template === 'fire_telephone_panel' || sec.template === 'fire_pump_flow_test')) {
     const ab = document.createElement('div'); ab.className = 'card-b sec-add'; ab.innerHTML = `<button class="btn block lg">${ic('plus')} <span>${esc(sec.def.addSectionLabel || sec.def.addLabel || 'Add another')}</span></button>`;
     ab.querySelector('button').onclick = () => addAnother(sec); body.appendChild(ab);
   }
@@ -612,10 +616,10 @@ function markEverythingOk() {
 async function addAnother(sec) {
   const tpl = DF.tpl(sec.template) || { definition: sec.def, name: sec.title }; const d = tpl.definition;
   const n = Ed.rep.sections.filter(x => x.template === sec.template).length + 1;
-  const u = await promptDlg(d.addSectionLabel || d.addLabel || 'Add another', { label: d.unitLabel || 'Name', value: sec.template === 'fire_pumps' ? `Pump Room ${n}` : `Panel ${n}`, placeholder: d.unitHint || '', ok: 'Add' });
+  const u = await promptDlg(d.addSectionLabel || d.addLabel || 'Add another', { label: d.unitLabel || 'Name', value: sec.template === 'fire_pumps' ? `Pump Room ${n}` : sec.template === 'fire_pump_flow_test' ? `Fire Pump ${n}` : `Panel ${n}`, placeholder: d.unitHint || '', ok: 'Add' });
   if (u === null) return;
-  const s2 = newSection(tpl, { unit: u.trim() }); if (sec.template === 'fire_alarm') s2.fields.panel_name = u.trim(); if (sec.template === 'fire_telephone_panel') s2.fields.panel_location = u.trim();
-  if (!sec.unit) { sec.unit = sec.template === 'fire_pumps' ? 'Pump Room 1' : 'Panel 1'; if (sec.template === 'fire_alarm' && !sec.fields.panel_name) sec.fields.panel_name = sec.unit; if (sec.template === 'fire_telephone_panel' && !sec.fields.panel_location) sec.fields.panel_location = sec.unit; } // name the first one too
+  const s2 = newSection(tpl, { unit: u.trim() }); if (sec.template === 'fire_alarm') s2.fields.panel_name = u.trim(); if (sec.template === 'fire_telephone_panel') s2.fields.panel_location = u.trim(); if (sec.template === 'fire_pump_flow_test') { s2.fields.pump_no = u.trim(); s2.fields.flow_unit = sec.fields.flow_unit || 'GPM'; s2.fields.pressure_unit = sec.fields.pressure_unit || 'bar'; }
+  if (!sec.unit) { sec.unit = sec.template === 'fire_pumps' ? 'Pump Room 1' : sec.template === 'fire_pump_flow_test' ? 'Fire Pump 1' : 'Panel 1'; if (sec.template === 'fire_alarm' && !sec.fields.panel_name) sec.fields.panel_name = sec.unit; if (sec.template === 'fire_telephone_panel' && !sec.fields.panel_location) sec.fields.panel_location = sec.unit; } // name the first one too
   const arr = Ed.rep.sections; const last = arr.map(x => x.template).lastIndexOf(sec.template); arr.splice(last + 1, 0, s2);
   markDirty(); renderSections(); setTimeout(() => { const e = document.getElementById('sec-' + s2.key); if (e) e.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
 }
@@ -639,7 +643,7 @@ function refreshSectionHead(sec) {
 const renderBarLight = DF.debounce(() => renderBar(), 400);
 function sectionMenu(sec) {
   const opts = [['rename', 'Rename section / unit', 'edit']];
-  if (sec.def.repeatable && (sec.template === 'fire_alarm' || sec.template === 'fire_pumps' || sec.template === 'fire_telephone_panel')) opts.push(['another', sec.def.addSectionLabel || sec.def.addLabel, 'plus']);
+  if (sec.def.repeatable && (sec.template === 'fire_alarm' || sec.template === 'fire_pumps' || sec.template === 'fire_telephone_panel' || sec.template === 'fire_pump_flow_test')) opts.push(['another', sec.def.addSectionLabel || sec.def.addLabel, 'plus']);
   if (sec.mode === 'checklist' && sec.def.repeatable) opts.push(['dup', `Duplicate for another ${sec.def.unitLabel || 'unit'}`, 'copy']);
   if (sec.mode === 'table') opts.push(['qr', 'Print QR labels for this list', 'qr']);
   const arr0 = Ed.rep.sections, i0 = arr0.indexOf(sec);
@@ -899,6 +903,7 @@ function renderChecklist(sec, body) {
     ${groups.map(g => `${g.name ? `<div class="grp-h">${esc(g.name)}</div>` : ''}${g.items.map(it => { n++; const a = sec.answers[it.id] || {}; return `<div class="ci ${DFItem.bad(d, it, a) ? 'bad' : ''}" data-i="${it.id}"><div class="num">${n}</div><div class="txt">${esc(it.text)}</div>
       ${answerHtml(it, a)}
       <div class="rem"><input class="inp" data-rem placeholder="${it.reading ? 'Reading / remarks' : 'Remarks'}" value="${esc(a.remarks || '')}"></div></div>`; }).join('')}`).join('')}
+    ${d.flowTest ? `<div class="fl-box" data-flow>${flowHtml(sec)}</div>` : ''}
     <div class="card-b stack" style="border-top:1px solid var(--line-2)"><div><label class="f">${esc(d.commentsLabel || 'Comments')}</label><textarea class="inp" data-sc="comments" rows="2">${esc(sec.comments || '')}</textarea></div>
     ${d.correctiveActions ? `<div><label class="f">Corrective actions / recommendations</label><textarea class="inp" data-sc="corrective" rows="2">${esc(sec.corrective || '')}</textarea></div>` : ''}
     <div class="row"><button class="btn sm" data-ph>${ic('cam')} Photos for this section</button><span class="small muted" data-phc></span></div></div>`;
@@ -919,15 +924,37 @@ function renderChecklist(sec, body) {
   body.oninput = e => {
     if (e.target.dataset.rem !== undefined) { const id = e.target.closest('[data-i]').dataset.i; (sec.answers[id] = sec.answers[id] || {}).remarks = e.target.value; markDirty(); }
     if (e.target.dataset.rd) { const id = e.target.closest('[data-i]').dataset.i; const it = itemOf(id); const a = sec.answers[id] = sec.answers[id] || {}; a[e.target.dataset.rd] = e.target.value.trim(); a.value = DFItem.readingText(it, a); markDirty(); refreshSectionHead(sec); }
-    if (e.target.dataset.f) { sec.fields[e.target.dataset.f] = e.target.value; markDirty(); }
+    if (e.target.dataset.f) { sec.fields[e.target.dataset.f] = e.target.value; markDirty(); if (d.flowTest) flowRefresh(sec, body); }
+    if (e.target.dataset.fl) { const [pt, k] = e.target.dataset.fl.split('.'); sec.flow = sec.flow || {}; const o = sec.flow[pt] = sec.flow[pt] || {}; o[k] = e.target.value.trim(); markDirty(); flowRefresh(sec, body); refreshSectionHead(sec); }
     if (e.target.dataset.sc) { sec[e.target.dataset.sc] = e.target.value; markDirty(); }
   };
-  body.onchange = e => { if (e.target.dataset.f) { sec.fields[e.target.dataset.f] = e.target.value; markDirty(); }
+  body.onchange = e => { if (e.target.dataset.f) { sec.fields[e.target.dataset.f] = e.target.value; markDirty(); if (d.flowTest) { flowRefresh(sec, body); refreshSectionHead(sec); } }
     if (e.target.dataset.act !== undefined) { const id = e.target.closest('[data-i]').dataset.i; const a = sec.answers[id] = sec.answers[id] || {}; a.action = e.target.value;
       (d.items || []).filter(x => x.autoFrom && x.autoFrom.item === id).forEach(f => { const fa = sec.answers[f.id]; if (fa && fa.value === f.autoFrom.set) { fa.action = a.action; const fs = $(`[data-i="${f.id}"] [data-act]`, body); if (fs) fs.value = a.action; } });
       markDirty(); } };
   const c = Ed.rep.attachments.filter(a => a.row_key === 'sec-' + sec.key).length; $('[data-phc]', body).textContent = c ? `${c} photo(s)` : '';
 }
+
+// 3.18: fire pump flow meter test – readings at 3 points; net pressure and pass / fail are worked out by the app
+function flowHtml(sec) {
+  const c = DFFlow.calc(sec); const R = sec.flow || {};
+  const unit = k => k === 'f' ? c.fu : k === 's' || k === 'd' ? c.pu : k === 'a' ? 'A' : 'rpm';
+  return `<div class="card-b"><div class="grp-h" style="margin:0 0 8px">Test readings · قراءات الاختبار</div><div class="fl-grid">${c.pts.map(p => `<div class="fl-pt ${p.pass === false ? 'bad' : ''}" data-pt="${p.id}">
+    <div class="fl-h"><b>${esc(p.name)}</b><span class="badge ${p.pass === true ? 'good' : p.pass === false ? 'bad' : ''}" data-res>${p.pass === true ? 'Pass' : p.pass === false ? 'Fail' : '—'}</span></div>
+    <div class="fl-in">${DFFlow.READ.filter(r => !(p.id === 'p0' && r.k === 'f')).map(r => `<label><span>${esc(r.label)} <i class="muted">${esc(unit(r.k))}</i></span><input class="inp" type="text" inputmode="decimal" data-fl="${p.id}.${r.k}" value="${esc((R[p.id] || {})[r.k] || '')}"></label>`).join('')}</div>
+    <div class="fl-net small">Net pressure: <b data-net>${p.net == null ? '—' : p.net + ' ' + esc(c.pu)}</b> <span class="muted" data-lim>${esc(p.limTxt ? 'limit ' + p.limTxt : 'enter rated pressure')}</span></div></div>`).join('')}</div>
+    <div class="fl-all" data-all-res>${flowOverall(c)}</div></div>`;
+}
+const flowOverall = c => !c.overall ? '<span class="muted small">Enter suction and discharge pressure for each point – net pressure and the result are worked out automatically.</span>' : `<span class="badge ${c.overall === 'Satisfactory' ? 'good' : c.overall === 'Unsatisfactory' ? 'bad' : ''}">${c.overall}</span> <span class="small">${c.issues.length ? esc(c.issues.join(' · ')) : c.overall === 'Satisfactory' ? 'Pump meets NFPA 20 limits at all 3 points' : ''}</span>`;
+function flowRefresh(sec, body) {
+  const box = $('[data-flow]', body); if (!box) return; const c = DFFlow.calc(sec);
+  c.pts.forEach(p => { const el = $(`[data-pt="${p.id}"]`, box); if (!el) return; el.classList.toggle('bad', p.pass === false);
+    const r = $('[data-res]', el); r.className = 'badge ' + (p.pass === true ? 'good' : p.pass === false ? 'bad' : ''); r.textContent = p.pass === true ? 'Pass' : p.pass === false ? 'Fail' : '—';
+    $('[data-net]', el).textContent = p.net == null ? '—' : p.net + ' ' + c.pu; $('[data-lim]', el).textContent = p.limTxt ? 'limit ' + p.limTxt : 'enter rated pressure';
+    $$('[data-fl]', el).forEach(i => { const k = i.dataset.fl.split('.')[1]; const u = i.closest('label').querySelector('i'); if (u) u.textContent = k === 'f' ? c.fu : k === 's' || k === 'd' ? c.pu : u.textContent; }); });
+  $('[data-all-res]', box).innerHTML = flowOverall(c);
+}
+DF.flowHtml = flowHtml; DF.flowRefresh = flowRefresh;
 
 // ---- form mode (emergency / installation / repair)
 function renderForm(sec, body) {

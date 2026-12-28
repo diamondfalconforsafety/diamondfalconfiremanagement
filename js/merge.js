@@ -70,3 +70,26 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api; else 
   };
   if (typeof module !== 'undefined' && module.exports) module.exports.DFItem = I; else root.DFItem = I;
 })(typeof window !== 'undefined' ? window : globalThis);
+
+/* 3.18: fire pump flow meter test (NFPA 25 8.3.3 / NFPA 20 limits). Readings in sec.flow = { p0:{f,s,d,rpm,a}, p100:{…}, p150:{…} };
+   pump details in sec.fields. Net pressure = discharge − suction; limits: churn ≤ 140 %, 100 % ≥ 95 %, 150 % ≥ 65 % of rated pressure. */
+(function (root) {
+  const POINTS = [{ id: 'p0', name: 'No flow (churn)', ar: 'بدون تدفق', pct: 0, max: 1.40 }, { id: 'p100', name: '100% flow', ar: 'تدفق 100%', pct: 100, min: 0.95 }, { id: 'p150', name: '150% flow', ar: 'تدفق 150%', pct: 150, min: 0.65 }];
+  const READ = [{ k: 'f', label: 'Flow', ar: 'التدفق' }, { k: 's', label: 'Suction', ar: 'ضغط السحب' }, { k: 'd', label: 'Discharge', ar: 'ضغط الطرد' }, { k: 'rpm', label: 'Speed', ar: 'السرعة' }, { k: 'a', label: 'Amps', ar: 'التيار' }];
+  const num = v => { const t = String(v == null ? '' : v).replace(',', '.').trim(); if (t === '') return null; const n = Number(t); return isFinite(n) ? n : null; };
+  const r1 = n => Math.round(n * 100) / 100;
+  function calc(sec) {
+    const F = (sec && sec.fields) || {}, R = (sec && sec.flow) || {};
+    const rp = num(F.rated_pressure), rq = num(F.rated_flow), pu = F.pressure_unit || 'bar', fu = F.flow_unit || 'GPM';
+    const pts = POINTS.map(P => { const v = R[P.id] || {}; const s = num(v.s), d = num(v.d), f = num(v.f);
+      const net = s != null && d != null ? r1(d - s) : null; const lim = rp != null && rp > 0 ? r1(rp * (P.max || P.min)) : null;
+      const pass = net == null || lim == null ? null : P.max ? net <= lim : net >= lim;
+      return { ...P, f, s, d, rpm: num(v.rpm), a: num(v.a), net, lim, limTxt: lim == null ? '' : (P.max ? '≤ ' : '≥ ') + lim + ' ' + pu, pass }; });
+    const issues = pts.filter(p => p.pass === false).map(p => p.max ? `${p.name}: net ${p.net} ${pu} above limit ${p.lim} ${pu}` : `${p.name}: net ${p.net} ${pu} below limit ${p.lim} ${pu}`);
+    const entered = pts.filter(p => p.net != null).length;
+    const overall = !entered ? '' : issues.length ? 'Unsatisfactory' : entered === 3 && rp ? 'Satisfactory' : 'Incomplete';
+    return { rp, rq, pu, fu, pts, issues, entered, overall };
+  }
+  const api = { POINTS, READ, calc, num };
+  if (typeof module !== 'undefined' && module.exports) module.exports.DFFlow = api; else root.DFFlow = api;
+})(typeof window !== 'undefined' ? window : globalThis);

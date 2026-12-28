@@ -106,7 +106,7 @@ Simple.home = function () {
   $('#page').innerHTML = `<div class="sm-head"><div>${B('Hello ' + (me.name || '').split(' ')[0], 'مرحباً ' + (me.name || '').split(' ')[0])}</div><button class="btn sm" id="smFull">${B('Full screens', 'الشاشات الكاملة')}</button></div>
     ${DF.Team ? DF.Team.banner() : ''}<div id="tmCont"></div><div id="schHome"></div><div id="ndHome"></div>
     ${inv.map(x => `<div class="alert ok sm-inv" data-inv="${esc(x.id)}"><div class="grow">${B(`New job: ${x.site_name}${x.part ? ' – your part: ' + x.part : ''}`, `عمل جديد: ${x.site_name_ar || x.site_name}${x.part ? ' – جزؤك: ' + x.part : ''}`)}<div class="xs muted">${esc(x.from_name)} · ${fmtDate(x.at, true)}</div></div><button class="btn ok lg" data-join>${B('Join', 'انضم')}</button></div>`).join('')}
-    <div class="sm-tiles">${tile('Monthly visit', 'الزيارة الشهرية', 'hist', '#0f2142', '#/monthly')}${tile('My reports', 'تقاريري', 'doc', '#1d4f9a', '#/reports/all')}${tile('Service Report', 'تقرير خدمة', 'sign', '#0b6e4f', '#/new/service')}${tile('Emergency', 'طوارئ', 'emergency', '#c8102e', '#/new/emergency')}${tile('Repair / Installation', 'إصلاح / تركيب', 'repair', '#b06a00', '#/new/repair')}${DF.Sched ? tile('Schedule', 'الجدول', 'clock', '#22396b', '#/schedule') : ''}</div>
+    <div class="sm-tiles">${tile('Monthly visit', 'الزيارة الشهرية', 'hist', '#0f2142', '#/monthly')}${tile('My reports', 'تقاريري', 'doc', '#1d4f9a', '#/reports/all')}${tile('Service Report', 'تقرير خدمة', 'sign', '#0b6e4f', '#/new/service')}${tile('Pump flow test', 'اختبار تدفق المضخة', 'flow', '#0b6e8f', '#/new/flowtest')}${tile('Emergency', 'طوارئ', 'emergency', '#c8102e', '#/new/emergency')}${tile('Repair / Installation', 'إصلاح / تركيب', 'repair', '#b06a00', '#/new/repair')}${DF.Sched ? tile('Schedule', 'الجدول', 'clock', '#22396b', '#/schedule') : ''}</div>
     <div class="card sm-help"><div class="card-b">${B('Your work saves by itself, even with no internet.', 'عملك يُحفظ تلقائياً حتى بدون إنترنت.')}<div style="margin-top:6px">${B('Green = good · Red = problem. Take a photo of every problem.', 'الأخضر = سليم · الأحمر = مشكلة. التقط صورة لكل مشكلة.')}</div></div></div>`;
   $$('.sm-inv').forEach(el => { const x = inv.find(i => i.id === el.dataset.inv); $('[data-join]', el).onclick = () => DF.Team.join(x); });
   $('#smFull').onclick = () => { Simple.set(false); DF.go('/dashboard?full=1'); };
@@ -123,9 +123,9 @@ const items = rep => { const out = [];
   (rep.sections || []).forEach(sec => {
     if (sec.mode === 'table' && sec.template !== 'fire_pumps') (sec.rows || []).forEach(row => { if (DF.Team && rep.team && DF.Team.view.filter === 'mine' && !DF.Team.mine(rep, sec, row)) return; out.push({ sec, row }); });
     else if (sec.mode === 'table') (sec.rows || []).forEach(row => out.push({ sec, row }));
-    else if (sec.mode === 'checklist') (sec.def.items || []).forEach(it => { if (DF.Team && rep.team && DF.Team.view.filter === 'mine' && !DF.Team.mine(rep, sec, null)) return; out.push({ sec, it }); }); });
+    else if (sec.mode === 'checklist') { (sec.def.items || []).forEach(it => { if (DF.Team && rep.team && DF.Team.view.filter === 'mine' && !DF.Team.mine(rep, sec, null)) return; out.push({ sec, it }); }); if (sec.def.flowTest) out.push({ sec, flow: true }); } }); // 3.18: flow test readings = one more step
   return out; };
-const done = x => x.it ? !!((x.sec.answers || {})[x.it.id] || {}).value : (x.sec.def.columns || []).filter(c => c.type === 'check' && !DF.isNA(c, x.row)).every(c => x.row[c.key]);
+const done = x => x.flow ? DFFlow.calc(x.sec).entered === 3 : x.it ? !!((x.sec.answers || {})[x.it.id] || {}).value : (x.sec.def.columns || []).filter(c => c.type === 'check' && !DF.isNA(c, x.row)).every(c => x.row[c.key]);
 const save = DF.debounce(() => doSave(), 1500);
 async function doSave() {
   if (!R || !dirty || saving) return; saving = true; const sent = snap(R);
@@ -135,7 +135,7 @@ async function doSave() {
     const merged = plain(typed ? DFMerge.mergeReport(server, sent, now) : server); // a separate copy: the report on screen must never share objects with `base`, or later taps change both and are lost
     // only when the server copy brings something new (another member, new numbers) is the report on screen replaced – and the
     // screen is drawn again at once, so a tap never lands on an old copy of the item (that tap would be lost)
-    if (!DFMerge.same(merged, now)) { R.header = merged.header; R.sections = merged.sections; if (document.querySelector('.sm-q') && !(document.activeElement && (document.activeElement.id === 'smRem' || document.activeElement.closest('.sm-pr')))) draw(); else redrawLater = true; }
+    if (!DFMerge.same(merged, now)) { R.header = merged.header; R.sections = merged.sections; if (document.querySelector('.sm-q') && !(document.activeElement && (document.activeElement.id === 'smRem' || document.activeElement.closest('.sm-pr, .sm-flow, .fl-in')))) draw(); else redrawLater = true; }
     Object.assign(R, { version: rep.version, status: rep.status, who: rep.who, team: rep.team, claims: rep.claims });
     base = server; dirty = typed; localStorage.removeItem('dfs_draft:' + R.id); stateLine(navigator.onLine ? 'ok' : 'off');
   } catch (e) { if (e.status === 409) toast(e.message, 'err', 7000); else stateLine('off'); }
@@ -173,7 +173,9 @@ function draw() {
     qs = cols.map(c => { const [en, ar, reasons] = qOf(c, sec.template); const v = x.row[c.key];
       return `<div class="sm-q ${v === 'NO' ? 'bad' : ''}" data-c="${c.key}"><div class="sm-qt">${B(en, ar)}</div><div class="sm-ans"><button class="sm-ok ${v === 'OK' ? 'on' : ''}" data-v="OK">✓ ${B('OK', 'سليم')}</button><button class="sm-no ${v === 'NO' ? 'on' : ''}" data-v="NO">✗ ${B('Faulty', 'به عطل')}</button><button class="sm-na ${v === 'N/A' ? 'on' : ''}" data-v="N/A" title="Not applicable · لا ينطبق">—</button></div>
         ${v === 'NO' ? `<div class="sm-why">${B('What is wrong? Tap one', 'ما هو العطل؟ اضغط على واحد')}<div class="sm-chips">${reasons.concat([['Other', 'أخرى']]).map(([e, a]) => `<button class="${String(x.row.remarks || '').includes(e) ? 'on' : ''}" data-r="${esc(e)}" data-ra="${esc(a)}">${B(e, a)}</button>`).join('')}</div></div>` : ''}</div>`; }).join(''); }
-  if (x.row && sec.def.pressure) { // 3.17: pressure readings, bar or psi
+  if (x.flow) { const F = sec.fields || {}; const fd = (k, en, ar, opts) => { const f = (sec.def.fields || []).find(y => y.key === k) || {}; return `<label class="sm-fd"><span>${B(en, ar)}</span>${opts ? `<select class="inp" data-f="${k}">${opts.map(o => `<option ${F[k] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>` : `<input class="inp" inputmode="decimal" data-f="${k}" value="${esc(F[k] || '')}">`}</label>`; };
+    qs = `<div class="card"><div class="card-b fl-in">${fd('rated_flow', 'Rated flow', 'التدفق المقنن')}${fd('flow_unit', 'Flow unit', 'وحدة التدفق', ['GPM', 'L/min'])}${fd('rated_pressure', 'Rated pressure', 'الضغط المقنن')}${fd('pressure_unit', 'Pressure unit', 'وحدة الضغط', ['bar', 'psi'])}</div></div><div class="sm-flow card" data-flow>${DF.flowHtml(sec)}</div>`; } // 3.18: the 3 test points, net pressure and result worked out by the app
+  else if (x.row && sec.def.pressure) { // 3.17: pressure readings, bar or psi
     const AR_P = { pressure: 'الضغط', p_in: 'ضغط الدخول (التغذية)', p_out: 'ضغط الخروج (النظام)' };
     const pi = window.DFPressureIssue ? window.DFPressureIssue(sec.def, x.row) : '';
     qs = sec.def.pressure.fields.map(({ v: k, u }) => { const c = DF.liveCols(sec).find(y => y.key === k) || { label: k }; const un = x.row[u] || 'bar';
@@ -194,6 +196,7 @@ function draw() {
   $$('.sm-q [data-v]').forEach(b => b.onclick = () => { const c = b.closest('[data-c]').dataset.c; X().row[c] = X().row[c] === b.dataset.v ? '' : b.dataset.v; DF.autoStatus(X().sec, X().row); touch(); draw(); });
   $$('.sm-pr [data-p]').forEach(inp => { inp.oninput = () => { X().row[inp.dataset.p] = inp.value; DF.autoStatus(X().sec, X().row); touch(); redrawLater = true; }; inp.onblur = () => { if (redrawLater) { redrawLater = false; setTimeout(draw, 0); } }; });
   $$('.sm-pr [data-u]').forEach(b => b.onclick = () => { X().row[b.dataset.u] = b.dataset.uv; DF.autoStatus(X().sec, X().row); touch(); draw(); });
+  if (x.flow) { const box = $('#page'); $$('[data-fl],[data-f]', box).forEach(inp => { const h = () => { const s2 = X().sec; if (inp.dataset.fl) { const [pt, k] = inp.dataset.fl.split('.'); s2.flow = s2.flow || {}; (s2.flow[pt] = s2.flow[pt] || {})[k] = inp.value.trim(); } else { s2.fields = s2.fields || {}; s2.fields[inp.dataset.f] = inp.value; } DF.flowRefresh(s2, box); touch(); }; inp.oninput = h; if (inp.tagName === 'SELECT') inp.onchange = h; }); }
   $$('.sm-q [data-o]').forEach(b => b.onclick = () => { const a = X().sec.answers[x.it.id] = X().sec.answers[x.it.id] || {}; a.value = a.value === b.dataset.o ? '' : b.dataset.o; touch(); draw(); });
   $$('.sm-chips [data-r]').forEach(b => b.onclick = async () => { const e = b.dataset.r, a = b.dataset.ra; const txt = `${e} · ${a}`; let rem = String(X().row.remarks || '');
     if (e === 'Other') { const t = await DF.promptDlg?.('Other · أخرى', { label: 'What is wrong? · ما هو العطل؟', ok: 'OK' }); if (!t) return; rem = [rem, t].filter(Boolean).join(' – '); }

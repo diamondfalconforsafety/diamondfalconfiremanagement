@@ -6,6 +6,7 @@ const S = DF.state;
 
 // ------------------------------------------------------------------ icons
 const P = {
+  flow: 'M20.38 8.57l-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1 10 10 0 0 0-.27-10.44zm-9.79 6.84a2 2 0 0 0 2.83 0l5.66-8.49-8.49 5.66a2 2 0 0 0 0 2.83z',
   dash: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z',
   ppm: 'M9 2h6v2h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3V2zm0 4H7v14h10V6h-2v1H9V6zm1.5 9.6 4.9-4.9 1.4 1.4-6.3 6.3-3.3-3.3 1.4-1.4 1.9 1.9z',
   emergency: 'M12 2 1 21h22L12 2zm0 4.5L19.5 19h-15L12 6.5zM11 10v4h2v-4h-2zm0 6v2h2v-2h-2z',
@@ -65,8 +66,8 @@ function fmtDate(s, withTime) {
   if (isNaN(d)) return esc(s);
   return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + (withTime ? ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '');
 }
-const TYPE_LABEL = { ppm: 'PPM Report', emergency: 'Emergency Service', installation: 'Installation', repair: 'Repair', service: 'Service Report' };
-const TYPE_ICON = { ppm: 'ppm', emergency: 'emergency', installation: 'installation', repair: 'repair' };
+const TYPE_LABEL = { ppm: 'PPM Report', emergency: 'Emergency Service', installation: 'Installation', repair: 'Repair', service: 'Service Report', flowtest: 'Fire Pump Flow Test' };
+const TYPE_ICON = { flowtest: 'flow', ppm: 'ppm', emergency: 'emergency', installation: 'installation', repair: 'repair' };
 const ROLE_LABEL = { super_admin: 'Super Admin', admin: 'Admin', engineer: 'Engineer', inspector: 'Inspector', technician: 'Technician', employee: 'Employee' };
 const can = p => !!(S.me && S.me.perms.includes(p));
 Object.assign(DF, { esc, $, $$, uid, debounce, today, fmtDate, TYPE_LABEL, ROLE_LABEL, can });
@@ -303,7 +304,7 @@ function shell(active) {
   }
   const items = [
     ['sec', 'Overview'], ['dashboard', 'Dashboard', 'dash', '/dashboard'], ...(DF.Sched ? [['schedule', 'Schedule', 'clock', '/schedule']] : []),
-    ['sec', 'Reports'], ...(DF.NotDone && DF.NotDone.show() ? [['notdone', 'Not completed', 'clock', '/notdone']] : []), ['ppm', 'PPM Reports', 'ppm', '/reports/ppm'], ['service', 'Service Reports', 'sign', '/reports/service'], ['emergency', 'Emergency Service', 'emergency', '/reports/emergency'],
+    ['sec', 'Reports'], ...(DF.NotDone && DF.NotDone.show() ? [['notdone', 'Not completed', 'clock', '/notdone']] : []), ['ppm', 'PPM Reports', 'ppm', '/reports/ppm'], ['service', 'Service Reports', 'sign', '/reports/service'], ['flowtest', 'Fire Pump Flow Test', 'flow', '/reports/flowtest'], ['emergency', 'Emergency Service', 'emergency', '/reports/emergency'],
     ['installation', 'Installation', 'installation', '/reports/installation'], ['repair', 'Repair', 'repair', '/reports/repair'], ['all', 'All Reports', 'doc', '/reports/all'],
     ['sec', 'Operations'], ['equipment', 'Equipment & QR', 'qr', '/equipment'], ['sites', 'Clients & Sites', 'site', '/sites'], ...(window.DF_LOCAL ? [] : [['inbox', 'Inbox', 'inbox', '/inbox']]),
   ];
@@ -445,7 +446,7 @@ route('/setup', async () => {
 }, { public: true });
 
 // ------------------------------------------------------------------ dashboard
-const TYPE_COLORS = { ppm: '#22396b', emergency: '#d71920', installation: '#1f5fbf', repair: '#f39c1f' };
+const TYPE_COLORS = { flowtest: '#0b6e8f', ppm: '#22396b', emergency: '#d71920', installation: '#1f5fbf', repair: '#f39c1f' };
 route('/dashboard', async ({ params }) => {
   if (DF.Simple && DF.Simple.on() && params.get('full') !== '1') return DF.Simple.home(); // 3.14: technicians – big buttons, English + Arabic
   const from = params.get('from') || '', to = params.get('to') || '';
@@ -467,6 +468,7 @@ route('/dashboard', async ({ params }) => {
       <a class="tile t-green" href="#/monthly">${ic('hist')}<b>Monthly Visit</b><small>Report from the site checklist</small></a>
       <a class="tile t-red" href="#/new/ppm">${ic('ppm')}<b>New PPM Inspection</b></a>
       <a class="tile t-green" href="#/new/service" id="tSvc">${ic('sign')}<b>Service Report</b><small>For a site without a checklist</small></a>
+      <a class="tile t-blue" href="#/new/flowtest" id="tFlow">${ic('flow')}<b>Fire Pump Flow Test</b><small>Flow meter test only</small></a>
       <a class="tile t-navy" href="#/reports/ppm">${ic('doc')}<b>My Reports</b></a>
       <button class="tile t-dark" id="scanBtn">${ic('qr')}<b>Scan Equipment</b></button>
       <a class="tile t-orange" href="#/new/emergency">${ic('emergency')}<b>Emergency Call-out</b></a>
