@@ -7,6 +7,7 @@ const R = DF.Render = {};
 const valTxt = v => Array.isArray(v) ? v.join(', ') : (v == null ? '' : String(v));
 const fmtDT = v => v && /T\d\d:\d\d/.test(v) ? new Date(v).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : v;
 const pdfCols = sec => DF.liveCols(sec).filter(c => !c.detail && c.pdf !== false);
+const withUnit = (c, r) => c.unitKey && r[c.key] !== '' && r[c.key] != null ? `${r[c.key]} ${r[c.unitKey] || 'bar'}` : r[c.key]; // 3.17: pressure in bar or psi
 // pump room: one column per pump (rows = details and checks), so 1–5 pumps read side by side
 const isNA = (c, row) => !!(c.naFor && (c.naFor.values || []).includes(row[c.naFor.key]));
 const pumpHead = (r, i, d = {}) => (d.headName && r[d.headName]) || [r.code || `${d.itemWord || 'Pump'} ${i + 1}`, r[d.headType || 'pump_type'] || ''].filter(Boolean).join(' – '); // e.g. Electric Pump 1
@@ -109,7 +110,7 @@ R.html = function (rep, company, photoSrc) {
       if (d.legend) h += `<div class="legend-note">Note: ${esc(d.legend)}</div>`;
     } else if (s.mode === 'table') {
       const cols = pdfCols(s);
-      h += `<table class="${cols.length > 14 ? 'dense2' : cols.length > 9 ? 'dense' : ''}"><thead><tr><th>Sr.</th>${cols.map(c => `<th>${esc(c.short || c.label)}</th>`).join('')}</tr></thead><tbody>${(s.rows || []).map((r, i) => `<tr><td class="c">${i + 1}</td>${cols.map(c => isNA(c, r) ? '<td class="c">—</td>' : c.type === 'check' ? ck(r[c.key]) : `<td class="${c.result && r[c.key] && c.good && !c.good.includes(r[c.key]) ? 'no' : ''}">${esc(valTxt(r[c.key]))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="c na">No items recorded</td></tr>`}</tbody></table>`;
+      h += `<table class="${cols.length > 14 ? 'dense2' : cols.length > 9 ? 'dense' : ''}"><thead><tr><th>Sr.</th>${cols.map(c => `<th>${esc(c.short || c.label)}</th>`).join('')}</tr></thead><tbody>${(s.rows || []).map((r, i) => `<tr><td class="c">${i + 1}</td>${cols.map(c => isNA(c, r) ? '<td class="c">—</td>' : c.type === 'check' ? ck(r[c.key]) : `<td class="${c.result && r[c.key] && c.good && !c.good.includes(r[c.key]) ? 'no' : ''}">${esc(valTxt(withUnit(c, r)))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length + 1}" class="c na">No items recorded</td></tr>`}</tbody></table>`;
       if (d.legend) h += `<div class="legend-note">Note: ${esc(d.legend)}</div>`;
     } else if (s.mode === 'checklist') {
       const fields = (d.fields || []).filter(f => s.fields && s.fields[f.key]);
@@ -255,7 +256,7 @@ R.buildPdf = async function (rep, company, photoUrl) {
       if (d.legend) { doc.setFontSize(6.5); doc.setTextColor(80); doc.text('Note: ' + d.legend, M, y, { maxWidth: W - 2 * M }); doc.setTextColor(20); y += 6; }
     } else if (s.mode === 'table') {
       const cols = pdfCols(s); const nc = cols.length + 1;
-      table({ fs: nc <= 8 ? 7.8 : nc <= 11 ? 7 : nc <= 14 ? 6.3 : 5.7, head: [['Sr.', ...cols.map(c => c.short || c.label)]], body: (s.rows || []).map((r, i) => [i + 1, ...cols.map(c => isNA(c, r) ? '—' : valTxt(r[c.key]))]),
+      table({ fs: nc <= 8 ? 7.8 : nc <= 11 ? 7 : nc <= 14 ? 6.3 : 5.7, head: [['Sr.', ...cols.map(c => c.short || c.label)]], body: (s.rows || []).map((r, i) => [i + 1, ...cols.map(c => isNA(c, r) ? '—' : valTxt(withUnit(c, r)))]),
         columnStyles: Object.fromEntries([[0, { halign: 'center', cellWidth: 7 }], ...cols.map((c, i) => [i + 1, c.type === 'check' || c.type === 'select' && !c.wide ? { halign: 'center' } : {}])]),
         didParseCell: d2 => { if (d2.section !== 'body') return; const c = cols[d2.column.index - 1]; if (!c) return; const v = d2.cell.raw;
           if (c.type === 'check') { if (v === 'OK') { d2.cell.styles.textColor = [13, 122, 82]; d2.cell.styles.fontStyle = 'bold'; } if (v === 'NO') { d2.cell.styles.textColor = [196, 38, 29]; d2.cell.styles.fillColor = [253, 236, 234]; d2.cell.styles.fontStyle = 'bold'; } }

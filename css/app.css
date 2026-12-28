@@ -539,3 +539,10 @@ select.inp { max-width: 100%; }
   html[dir=rtl] .sc-week .sc-row:nth-child(even) { border-right: 0; border-left: 1px solid #eef1f5; }
 }
 @media (max-width: 760px) { .sc-nav b { white-space: normal; flex: 1; min-width: 0; text-align: center; font-size: 13px; line-height: 1.2; } .sc-nav .btn { flex: none; } }
+/* 3.17: the navy side menu column always runs the full height of the page (long pages, full-page captures, print) */
+@media (min-width: 961px) {
+  .shell { background: linear-gradient(to right, var(--navy) var(--sidebar), transparent var(--sidebar)); }
+  html[dir=rtl] .shell { background: linear-gradient(to left, var(--navy) var(--sidebar), transparent var(--sidebar)); }
+}
+/* small laptops / tablets held sideways: a slightly narrower menu leaves more room for the page */
+@media (min-width: 961px) and (max-width: 1199px) { :root { --sidebar: 220px; } .nav a { font-size: .88rem; } }

@@ -35,6 +35,16 @@ const delBlob = (id, team) => CLOUD ? DF.Cloud.delBlob(id, team) : txp('blobs', 
 const teamOn = () => !!(CLOUD && DF.Cloud && DF.Cloud.tAccess);
 const myUid = () => (CLOUD && DF.Cloud && DF.Cloud.team) ? DF.Cloud.team.me().uid : 'me';
 // ---------------------------------------------------------------- 3.14 equipment numbers: every item has its own number in the site
+// 3.17: pressure readings (bar or psi) – a reading of 0, or an outlet lower than the inlet, is a deficiency
+window.DFPressureIssue = (def, row) => {
+  const P = def && def.pressure; if (!P || !row) return '';
+  const num = k => { const v = String(row[k] == null ? '' : row[k]).replace(',', '.').trim(); return v === '' ? null : Number(v); };
+  const bar = (k, u) => { const v = num(k); return v == null || isNaN(v) ? null : (String(row[u] || 'bar').toLowerCase() === 'psi' ? v * 0.0689476 : v); };
+  const out = [];
+  (P.fields || []).forEach(({ v: k }) => { const v = num(k); if (v != null && (isNaN(v) || v <= 0)) out.push('No pressure (' + (row[k] === '' ? '0' : row[k]) + ')'); });
+  if (P.compare) { const C = P.compare; const i = bar(C.in, C.uin), o = bar(C.out, C.uout); if (i != null && o != null && i > 0 && o > 0 && o < i - 0.05) out.push('Outlet pressure lower than inlet'); }
+  return out.join('; ');
+};
 const NUM_PFX = { fire_extinguisher: 'EXT', clean_agent_ext: 'CA', clean_agent: 'FS', hose_reel: 'FHC', emergency_light: r => /exit/i.test(r.kind || '') ? 'ES' : 'EL', detectors: r => /call|mcp|manual/i.test(r.kind || '') ? 'MCP' : 'DET', alarm_panels: 'FACP', fire_pumps: 'FP' };
 const NUM_W = { alarm_panels: 2, fire_pumps: 2 };
 const numCol = sec => ((sec.def || {}).columns || []).find(c => c.type === 'code' || c.key === 'ref' || /^(id|no\.?|number)$/i.test(String(c.short || c.label || '').trim()));
@@ -209,7 +219,7 @@ DF.Local = {
   analyse(sections) {
     const defects = []; let count = 0; const cats = new Set();
     for (const s of sections || []) { const d = s.def || {}; cats.add(s.template); const title = s.title || d.title;
-      if (s.mode === 'table') (s.rows || []).forEach(row => { count++; const iss = []; (d.columns || []).forEach(c => { const v = row[c.key]; if (c.type === 'check' && v === 'NO') iss.push(c.short || c.label); if (c.result && v && c.good && !c.good.includes(v)) iss.push(v); }); if (iss.length) defects.push({ section: title, item: [row.ref || (row.pump_type ? row.name || row.pump_type : ''), row.location, [row.type, row.capacity].filter(Boolean).join(' ')].filter(Boolean).join(' – ') || row.code || '(unnamed)', issue: [...new Set(iss)].join(', '), remarks: row.remarks || '' }); });
+      if (s.mode === 'table') (s.rows || []).forEach(row => { count++; const iss = []; (d.columns || []).forEach(c => { const v = row[c.key]; if (c.type === 'check' && v === 'NO') iss.push(c.short || c.label); if (c.result && v && c.good && !c.good.includes(v)) iss.push(v); }); { const pi = window.DFPressureIssue(d, row); if (pi) iss.unshift(pi); } if (iss.length) defects.push({ section: title, item: [row.ref || (row.pump_type ? row.name || row.pump_type : ''), row.location, [row.type, row.capacity].filter(Boolean).join(' ')].filter(Boolean).join(' – ') || row.code || '(unnamed)', issue: [...new Set(iss)].join(', '), remarks: row.remarks || '' }); });
       else if (s.mode === 'checklist') { (d.items || []).forEach(it => { const a = (s.answers || {})[it.id]; if (!a || !a.value) return; count++; if (DFItem.bad(d, it, a)) defects.push({ section: title + (s.unit ? ` (${s.unit})` : ''), item: it.text, issue: a.value, remarks: DFItem.remarks(it, a) }); }); }
       else count++; }
     return { defects, count, cats: [...cats].join(',') };

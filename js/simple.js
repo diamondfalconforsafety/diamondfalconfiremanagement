@@ -73,7 +73,31 @@ const Q = {
   actuator: ['Actuator OK?', 'هل المشغل سليم؟', [['Actuator faulty', 'المشغل معطل']]],
   panel: ['Panel normal?', 'هل اللوحة طبيعية؟', [['Fault on panel', 'عطل على اللوحة']]],
 };
-const qOf = c => Q[c.key] || [c.label + '?', (window.DF_TR ? window.DF_TR(c.label) : c.label) + '؟', [['Not OK', 'غير سليم']]];
+// 3.17: zone control valve, alarm check valve, fire hydrant (questions for these checklists only)
+Object.assign(Q, {
+  'zone_control_valve.open': ['Valve fully open?', 'هل المحبس مفتوح بالكامل؟', [['Valve closed', 'المحبس مغلق'], ['Partly open', 'مفتوح جزئياً']]],
+  'zone_control_valve.sealed': ['Locked / sealed / supervised?', 'هل المحبس مقفل / مختوم / مراقب؟', [['Seal or lock missing', 'الختم أو القفل مفقود']]],
+  'zone_control_valve.tamper': ['Tamper switch shows on fire panel?', 'هل مفتاح العبث يظهر على لوحة الإنذار؟', [['No signal on panel', 'لا توجد إشارة على اللوحة']]],
+  'zone_control_valve.flow': ['Flow switch alarm works?', 'هل يعمل إنذار مفتاح التدفق؟', [['No alarm', 'لا يوجد إنذار']]],
+  'zone_control_valve.drain': ['Drain & test valve OK?', 'هل محبس التصريف والاختبار سليم؟', [['Valve stuck', 'المحبس عالق'], ['Leaking', 'يوجد تسريب']]],
+  'zone_control_valve.leak': ['No leak / corrosion?', 'لا يوجد تسريب أو صدأ؟', [['Leak', 'تسريب'], ['Corrosion', 'صدأ']]],
+  'zone_control_valve.gauge': ['Pressure gauge OK?', 'هل مقياس الضغط سليم؟', [['Gauge broken', 'المقياس مكسور']]],
+  'zone_control_valve.sign': ['Sign in place?', 'هل اللوحة الإرشادية موجودة؟', [['Sign missing', 'اللوحة مفقودة']]],
+  'alarm_check_valve.main': ['Main valve open & supervised?', 'هل المحبس الرئيسي مفتوح ومراقب؟', [['Valve closed', 'المحبس مغلق'], ['Not supervised', 'غير مراقب']]],
+  'alarm_check_valve.leak': ['Clapper / trim – no leak?', 'لا يوجد تسريب من البوابة أو التوصيلات؟', [['Leak', 'تسريب']]],
+  'alarm_check_valve.retard': ['Retard chamber & drains OK?', 'هل غرفة التأخير والتصريف سليمة؟', [['Drain blocked', 'التصريف مسدود'], ['Leaking', 'يوجد تسريب']]],
+  'alarm_check_valve.alarm': ['Alarm test – gong / pressure switch works?', 'هل يعمل الجرس / مفتاح الضغط عند الاختبار؟', [['No alarm', 'لا يوجد إنذار']]],
+  'alarm_check_valve.gauge': ['Gauges OK?', 'هل مقاييس الضغط سليمة؟', [['Gauge broken', 'المقياس مكسور']]],
+  'alarm_check_valve.sign': ['Sign in place?', 'هل اللوحة الإرشادية موجودة؟', [['Sign missing', 'اللوحة مفقودة']]],
+  'fire_hydrants.access': ['Accessible & visible?', 'هل الحنفية ظاهرة ويسهل الوصول إليها؟', [['Blocked', 'مسدودة / معاقة'], ['Hidden', 'غير ظاهرة']]],
+  'fire_hydrants.caps': ['Caps, threads & gaskets OK?', 'هل الأغطية والأسنان والجوانات سليمة؟', [['Cap missing', 'الغطاء مفقود'], ['Thread damaged', 'الأسنان تالفة']]],
+  'fire_hydrants.leak': ['No leak?', 'لا يوجد تسريب؟', [['Leak', 'تسريب']]],
+  'fire_hydrants.valve': ['Valve opens / closes freely?', 'هل المحبس يفتح ويغلق بسهولة؟', [['Valve stuck', 'المحبس عالق']]],
+  'fire_hydrants.drain': ['Drains after use?', 'هل يتم التصريف بعد الاستخدام؟', [['Does not drain', 'لا يتم التصريف']]],
+  'fire_hydrants.paint': ['Paint & marking OK?', 'هل الطلاء والعلامات سليمة؟', [['Paint faded', 'الطلاء باهت'], ['Rust', 'صدأ']]],
+  'fire_hydrants.flow': ['Flow test (yearly) OK?', 'هل اختبار التدفق (سنوي) سليم؟', [['Low flow', 'تدفق ضعيف'], ['No water', 'لا توجد مياه']]]
+});
+const qOf = (c, t) => Q[t + '.' + c.key] || Q[c.key] || [c.label + '?', (window.DF_TR ? window.DF_TR(c.label) : c.label) + '؟', [['Not OK', 'غير سليم']]];
 
 // ------------------------------------------------------------------ home: what to do today
 Simple.home = function () {
@@ -111,7 +135,7 @@ async function doSave() {
     const merged = plain(typed ? DFMerge.mergeReport(server, sent, now) : server); // a separate copy: the report on screen must never share objects with `base`, or later taps change both and are lost
     // only when the server copy brings something new (another member, new numbers) is the report on screen replaced – and the
     // screen is drawn again at once, so a tap never lands on an old copy of the item (that tap would be lost)
-    if (!DFMerge.same(merged, now)) { R.header = merged.header; R.sections = merged.sections; if (document.querySelector('.sm-q') && !(document.activeElement && document.activeElement.id === 'smRem')) draw(); else redrawLater = true; }
+    if (!DFMerge.same(merged, now)) { R.header = merged.header; R.sections = merged.sections; if (document.querySelector('.sm-q') && !(document.activeElement && (document.activeElement.id === 'smRem' || document.activeElement.closest('.sm-pr')))) draw(); else redrawLater = true; }
     Object.assign(R, { version: rep.version, status: rep.status, who: rep.who, team: rep.team, claims: rep.claims });
     base = server; dirty = typed; localStorage.removeItem('dfs_draft:' + R.id); stateLine(navigator.onLine ? 'ok' : 'off');
   } catch (e) { if (e.status === 409) toast(e.message, 'err', 7000); else stateLine('off'); }
@@ -146,10 +170,17 @@ function draw() {
   const room = x.row && x.row.location ? list.filter(y => y.row && y.sec === sec && y.row.location === x.row.location) : [];
   let qs = '';
   if (x.row) { const cols = DF.liveCols(sec).filter(c => c.type === 'check' && !DF.isNA(c, x.row));
-    qs = cols.map(c => { const [en, ar, reasons] = qOf(c); const v = x.row[c.key];
+    qs = cols.map(c => { const [en, ar, reasons] = qOf(c, sec.template); const v = x.row[c.key];
       return `<div class="sm-q ${v === 'NO' ? 'bad' : ''}" data-c="${c.key}"><div class="sm-qt">${B(en, ar)}</div><div class="sm-ans"><button class="sm-ok ${v === 'OK' ? 'on' : ''}" data-v="OK">✓ ${B('OK', 'سليم')}</button><button class="sm-no ${v === 'NO' ? 'on' : ''}" data-v="NO">✗ ${B('Faulty', 'به عطل')}</button><button class="sm-na ${v === 'N/A' ? 'on' : ''}" data-v="N/A" title="Not applicable · لا ينطبق">—</button></div>
         ${v === 'NO' ? `<div class="sm-why">${B('What is wrong? Tap one', 'ما هو العطل؟ اضغط على واحد')}<div class="sm-chips">${reasons.concat([['Other', 'أخرى']]).map(([e, a]) => `<button class="${String(x.row.remarks || '').includes(e) ? 'on' : ''}" data-r="${esc(e)}" data-ra="${esc(a)}">${B(e, a)}</button>`).join('')}</div></div>` : ''}</div>`; }).join(''); }
-  else { const d = sec.def; const a = (sec.answers || {})[x.it.id] || {}; const opts = DFItem.opts(d, x.it);
+  if (x.row && sec.def.pressure) { // 3.17: pressure readings, bar or psi
+    const AR_P = { pressure: 'الضغط', p_in: 'ضغط الدخول (التغذية)', p_out: 'ضغط الخروج (النظام)' };
+    const pi = window.DFPressureIssue ? window.DFPressureIssue(sec.def, x.row) : '';
+    qs = sec.def.pressure.fields.map(({ v: k, u }) => { const c = DF.liveCols(sec).find(y => y.key === k) || { label: k }; const un = x.row[u] || 'bar';
+      return `<div class="sm-q sm-pr" data-pk="${k}"><div class="sm-qt">${B(c.label, AR_P[k] || c.label)}</div><div class="sm-ans" style="align-items:center"><input class="inp" type="number" inputmode="decimal" step="any" data-p="${k}" value="${esc(x.row[k] == null ? '' : x.row[k])}" style="font-size:20px;font-weight:700;max-width:150px"><button class="${un === 'bar' ? 'sm-ok on' : 'sm-ok'}" data-u="${u}" data-uv="bar">bar</button><button class="${un === 'psi' ? 'sm-ok on' : 'sm-ok'}" data-u="${u}" data-uv="psi">psi</button></div></div>`; }).join('')
+      + (pi ? `<div class="alert warn small">⚠ ${esc(pi)} · <span dir="rtl">قراءة ضغط غير طبيعية</span></div>` : '') + qs;
+  }
+  else if (!x.row) { const d = sec.def; const a = (sec.answers || {})[x.it.id] || {}; const opts = DFItem.opts(d, x.it);
     qs = `<div class="sm-q" data-it="${esc(x.it.id)}"><div class="sm-qt">${B(x.it.text, window.DF_TR ? window.DF_TR(x.it.text) : '')}</div><div class="sm-ans">${opts.map(o => { const g = DFItem.goodList(d, x.it).includes(o); const na = /n\/?a|not app/i.test(o); return `<button class="${na ? 'sm-na' : g ? 'sm-ok' : 'sm-no'} ${a.value === o ? 'on' : ''}" data-o="${esc(o)}">${na ? '—' : g ? '✓' : '✗'} ${B(o, window.DF_TR ? window.DF_TR(o) : o)}</button>`; }).join('')}</div></div>`; }
   $('#page').innerHTML = `<div class="sm-top"><a class="btn" href="#/report/${R.id}">${ic('back')} ${B('Full report', 'التقرير الكامل')}</a><span class="grow"></span><span id="smState" class="sm-state ok">${B('Saved ✓', 'تم الحفظ ✓')}</span><button class="btn ghost icon" id="smHelp" title="Help · مساعدة">?</button></div>
     <div class="sm-prog"><div>${B(`${sec.title.replace(/inspection report/i, '').trim()} – ${idx + 1} of ${n}`, `${idx + 1} من ${n}`)}</div><div class="tm-bar"><i style="width:${Math.round(100 * nDone / n)}%"></i></div><span class="xs muted">${nDone}/${n} ${B('done', 'تم')}</span></div>
@@ -161,6 +192,8 @@ function draw() {
     <div class="sm-nav"><button class="btn lg" id="smPrev" ${idx === 0 ? 'disabled' : ''}>← ${B('Back', 'السابق')}</button><button class="btn lg" id="smNext2">${B('Next not done', 'التالي غير المفحوص')}</button><button class="btn primary lg" id="smNext">${idx === n - 1 ? B('Finish', 'إنهاء') : B('Next', 'التالي')} →</button></div>`;
   if (DF.Team && x.row && R.team) DF.Team.claim(R, sec, x.row);
   $$('.sm-q [data-v]').forEach(b => b.onclick = () => { const c = b.closest('[data-c]').dataset.c; X().row[c] = X().row[c] === b.dataset.v ? '' : b.dataset.v; DF.autoStatus(X().sec, X().row); touch(); draw(); });
+  $$('.sm-pr [data-p]').forEach(inp => { inp.oninput = () => { X().row[inp.dataset.p] = inp.value; DF.autoStatus(X().sec, X().row); touch(); redrawLater = true; }; inp.onblur = () => { if (redrawLater) { redrawLater = false; setTimeout(draw, 0); } }; });
+  $$('.sm-pr [data-u]').forEach(b => b.onclick = () => { X().row[b.dataset.u] = b.dataset.uv; DF.autoStatus(X().sec, X().row); touch(); draw(); });
   $$('.sm-q [data-o]').forEach(b => b.onclick = () => { const a = X().sec.answers[x.it.id] = X().sec.answers[x.it.id] || {}; a.value = a.value === b.dataset.o ? '' : b.dataset.o; touch(); draw(); });
   $$('.sm-chips [data-r]').forEach(b => b.onclick = async () => { const e = b.dataset.r, a = b.dataset.ra; const txt = `${e} · ${a}`; let rem = String(X().row.remarks || '');
     if (e === 'Other') { const t = await DF.promptDlg?.('Other · أخرى', { label: 'What is wrong? · ما هو العطل؟', ok: 'OK' }); if (!t) return; rem = [rem, t].filter(Boolean).join(' – '); }

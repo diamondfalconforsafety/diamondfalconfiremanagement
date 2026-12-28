@@ -560,7 +560,7 @@ function addSectionDialog() {
     body: `<p class="small muted" style="margin-top:0">Choose the equipment / system to inspect. Checklists can be added more than once (e.g. one per building or pump).</p><div class="tpl-pick">${list.map(t => `<button data-k="${t.key}"><b>${esc(t.name)}</b><span>${t.mode === 'table' ? 'Equipment list' : t.mode === 'checklist' ? 'Checklist' : 'Service form'}${t.definition.standard ? ' · ' + esc(t.definition.standard) : ''}</span></button>`).join('')}</div>` });
   $$('[data-k]', m.el).forEach(b => b.onclick = async () => {
     m.close(); const tpl = DF.tpl(b.dataset.k); const s = newSection(tpl);
-    if (tpl.definition.repeatable) { const u = await promptDlg(tpl.name, { label: (tpl.definition.unitLabel || 'Building / Area') + ' (optional)', placeholder: tpl.definition.unitHint || 'e.g. Main Building', ok: 'Add' }); if (u === null) return; s.unit = u; if (tpl.key === 'fire_alarm' && u) s.fields.panel_name = u; s.fields = { area: u }; }
+    if (tpl.definition.repeatable) { const u = await promptDlg(tpl.name, { label: (tpl.definition.unitLabel || 'Building / Area') + ' (optional)', placeholder: tpl.definition.unitHint || 'e.g. Main Building', ok: 'Add' }); if (u === null) return; s.unit = u; if (tpl.key === 'fire_alarm' && u) s.fields.panel_name = u; s.fields = { area: u }; if (tpl.key === 'fire_telephone_panel' && u) s.fields.panel_location = u; }
     r.sections.push(s); markDirty(); renderSections();
     setTimeout(() => document.getElementById('sec-' + s.key).scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   });
@@ -586,7 +586,7 @@ function sectionCard(sec, idx) {
   else if (sec.mode === 'checklist') renderChecklist(sec, body);
   else renderForm(sec, body);
   const sameKind = Ed.rep.sections.filter(x => x.template === sec.template);
-  if (sec.def.repeatable && sameKind[sameKind.length - 1] === sec && (sec.template === 'fire_alarm' || sec.template === 'fire_pumps')) {
+  if (sec.def.repeatable && sameKind[sameKind.length - 1] === sec && (sec.template === 'fire_alarm' || sec.template === 'fire_pumps' || sec.template === 'fire_telephone_panel')) {
     const ab = document.createElement('div'); ab.className = 'card-b sec-add'; ab.innerHTML = `<button class="btn block lg">${ic('plus')} <span>${esc(sec.def.addSectionLabel || sec.def.addLabel || 'Add another')}</span></button>`;
     ab.querySelector('button').onclick = () => addAnother(sec); body.appendChild(ab);
   }
@@ -614,8 +614,8 @@ async function addAnother(sec) {
   const n = Ed.rep.sections.filter(x => x.template === sec.template).length + 1;
   const u = await promptDlg(d.addSectionLabel || d.addLabel || 'Add another', { label: d.unitLabel || 'Name', value: sec.template === 'fire_pumps' ? `Pump Room ${n}` : `Panel ${n}`, placeholder: d.unitHint || '', ok: 'Add' });
   if (u === null) return;
-  const s2 = newSection(tpl, { unit: u.trim() }); if (sec.template === 'fire_alarm') s2.fields.panel_name = u.trim();
-  if (!sec.unit) { sec.unit = sec.template === 'fire_pumps' ? 'Pump Room 1' : 'Panel 1'; if (sec.template === 'fire_alarm' && !sec.fields.panel_name) sec.fields.panel_name = sec.unit; } // name the first one too
+  const s2 = newSection(tpl, { unit: u.trim() }); if (sec.template === 'fire_alarm') s2.fields.panel_name = u.trim(); if (sec.template === 'fire_telephone_panel') s2.fields.panel_location = u.trim();
+  if (!sec.unit) { sec.unit = sec.template === 'fire_pumps' ? 'Pump Room 1' : 'Panel 1'; if (sec.template === 'fire_alarm' && !sec.fields.panel_name) sec.fields.panel_name = sec.unit; if (sec.template === 'fire_telephone_panel' && !sec.fields.panel_location) sec.fields.panel_location = sec.unit; } // name the first one too
   const arr = Ed.rep.sections; const last = arr.map(x => x.template).lastIndexOf(sec.template); arr.splice(last + 1, 0, s2);
   markDirty(); renderSections(); setTimeout(() => { const e = document.getElementById('sec-' + s2.key); if (e) e.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
 }
@@ -639,7 +639,7 @@ function refreshSectionHead(sec) {
 const renderBarLight = DF.debounce(() => renderBar(), 400);
 function sectionMenu(sec) {
   const opts = [['rename', 'Rename section / unit', 'edit']];
-  if (sec.def.repeatable && (sec.template === 'fire_alarm' || sec.template === 'fire_pumps')) opts.push(['another', sec.def.addSectionLabel || sec.def.addLabel, 'plus']);
+  if (sec.def.repeatable && (sec.template === 'fire_alarm' || sec.template === 'fire_pumps' || sec.template === 'fire_telephone_panel')) opts.push(['another', sec.def.addSectionLabel || sec.def.addLabel, 'plus']);
   if (sec.mode === 'checklist' && sec.def.repeatable) opts.push(['dup', `Duplicate for another ${sec.def.unitLabel || 'unit'}`, 'copy']);
   if (sec.mode === 'table') opts.push(['qr', 'Print QR labels for this list', 'qr']);
   const arr0 = Ed.rep.sections, i0 = arr0.indexOf(sec);
@@ -673,8 +673,10 @@ const isIdent = c => c.type === 'code' || !!c.registry || ['floor', 'location', 
 function autoStatus(sec, row, cols) {
   cols = cols || DF.liveCols(sec); const rc = cols.find(c => c.result); if (!rc || row[rc.key + '_m']) return false;
   const vals = cols.filter(c => c.type === 'check' && !isNA(c, row)).map(c => row[c.key]); const good = rc.good || [(rc.options || [])[0]]; const before = row[rc.key];
-  if (vals.some(v => v === 'NO')) { if (!row[rc.key] || good.includes(row[rc.key])) row[rc.key] = (rc.options || []).find(o => !good.includes(o)) || row[rc.key]; }
-  else if (vals.length && vals.every(v => v)) row[rc.key] = good[0];
+  const pIss = window.DFPressureIssue ? window.DFPressureIssue(sec.def, row) : '';
+  if (vals.some(v => v === 'NO') || pIss) { if (!row[rc.key] || good.includes(row[rc.key])) { row[rc.key] = (rc.options || []).find(o => !good.includes(o)) || row[rc.key]; if (pIss && !vals.some(v => v === 'NO')) row[rc.key + '_pa'] = true; } }
+  else if (vals.length && vals.every(v => v)) { row[rc.key] = good[0]; delete row[rc.key + '_pa']; }
+  else if (row[rc.key + '_pa']) { row[rc.key] = ''; delete row[rc.key + '_pa']; } // 3.17: pressure corrected before the checks are done
   return row[rc.key] !== before;
 }
 DF.autoStatus = autoStatus;
@@ -700,6 +702,7 @@ function renderTable(sec, body) {
       rowsEl.className = 'rows rowcards';
       rowsEl.innerHTML = sec.rows.map((r, i) => `<div class="rc ${rowDefects(sec, r) ? 'bad' : ''}" data-k="${r.k}"><div class="rc-h" data-open><div class="n">${i + 1}</div><div class="grow" style="min-width:0"><b class="ellipsis" style="display:block">${r.pump_type ? `${esc(r.name || r.pump_type)}${(r.name || '').startsWith(r.pump_type) && !r.power ? '' : ` <span class="muted small">· ${(r.name || '').startsWith(r.pump_type) ? '' : esc(r.pump_type) + ' '}${esc(r.power || '')}</span>`}` : `${esc((hasCode ? r.code : '') || r.ref || '')} ${r.type || r.kind || r.panel_type ? `<span class="${(hasCode && r.code) || r.ref ? 'muted small' : ''}">${(hasCode && r.code) || r.ref ? '· ' : ''}${esc(r.panel_type || r.type || r.kind)} ${esc(r.capacity || '')}</span>` : ''}`}</b><div class="xs muted ellipsis">${esc(r.pump_type ? [r.code && 'Pump No. ' + r.code, r.role, r.cut_in && 'Cut-in ' + r.cut_in, r.cut_out && 'Cut-out ' + r.cut_out].filter(Boolean).join(' · ') || 'Tap to enter pump details' : r.panel_type ? [r.location, r.make, r.loops && 'Loops ' + r.loops].filter(Boolean).join(' · ') || 'Tap to enter panel details' : [hasFloor ? r.floor || r.level : '', r.location].filter(Boolean).join(' – ') || 'Tap to enter location')}</div></div>
         ${photoCount(sec, r) ? `<span class="badge">${ic('cam')}${photoCount(sec, r)}</span>` : ''}${ic('edit')}</div>
+        ${sec.def.pressure ? `<div class="small" style="padding:0 12px 6px">${sec.def.pressure.fields.map(({ v, u }) => { const c = cols.find(y => y.key === v) || { label: v }; return `${esc(c.short || c.label)}: <b>${r[v] !== '' && r[v] != null ? esc(r[v] + ' ' + (r[u] || 'bar')) : '—'}</b>`; }).join(' · ')}${window.DFPressureIssue && window.DFPressureIssue(sec.def, r) ? ` <span class="badge bad">${esc(window.DFPressureIssue(sec.def, r))}</span>` : ''}</div>` : ''}
         <div class="rc-checks">${checks.filter(c => !isNA(c, r)).map(c => `<div class="ck"><button class="cb ${ckCls(r[c.key])}" data-ck="${c.key}">${ckTxt(r[c.key])}</button>${esc(c.short || c.label)}</div>`).join('')}</div>
         ${resultCol ? `<div style="padding:0 12px 12px">${colInput(sec, resultCol, r[resultCol.key])}</div>` : ''}</div>`).join('');
     } else {
@@ -722,7 +725,9 @@ function renderTable(sec, body) {
     if (e.target.closest('[data-open]')) { openRow(sec, rowOf(e.target)); return; }
     if (e.target.closest('[data-del]')) { const row = rowOf(e.target); if (await removeRow(sec, row)) { draw(); refreshSectionHead(sec); } }
   });
-  const onInput = e => { const c = e.target.dataset.c; if (!c) return; const row = rowOf(e.target); row[c] = c === 'code' ? e.target.value.toUpperCase().trim() : e.target.value; if (resultCol && c === resultCol.key) row[c + '_m'] = !!row[c]; touch(row, e.target); };
+  const onInput = e => { const c = e.target.dataset.c; if (!c) return; const row = rowOf(e.target); row[c] = c === 'code' ? e.target.value.toUpperCase().trim() : e.target.value; if (resultCol && c === resultCol.key) row[c + '_m'] = !!row[c];
+    else if (resultCol && sec.def.pressure && autoStatus(sec, row, cols)) { const se = e.target.closest('[data-k]').querySelector(`[data-c="${resultCol.key}"]`); if (se) se.value = row[resultCol.key] || ''; } // 3.17: pressure reading
+    touch(row, e.target); };
   rowsEl.addEventListener('input', onInput); rowsEl.addEventListener('change', onInput);
   $('[data-sc=comments]', body).oninput = e => { sec.comments = e.target.value; markDirty(); };
   $('[data-t=filter]', body).oninput = e => { const t = e.target.value.toLowerCase(); $$('[data-k]', rowsEl).forEach(el => { const r = sec.rows.find(x => x.k === el.dataset.k); el.style.display = !t || JSON.stringify(r).toLowerCase().includes(t) ? '' : 'none'; }); };
@@ -843,7 +848,7 @@ function openRowNow(sec, row) {
     foot: `<button class="btn danger" data-del>${ic('trash')}</button>${canScan ? `<button class="btn" data-qr title="Print QR label">${ic('qr')}</button>` : ''}<span class="grow"></span>${idx > 0 ? '<button class="btn" data-prev>Previous</button>' : ''}<button class="btn" data-close>Done</button>${idx < sec.rows.length - 1 ? `<button class="btn primary" data-next>Save & Next</button>` : `<button class="btn primary" data-newitem>${ic('plus')} Next item</button>`}`,
     onClose: () => { sec._redraw(); refreshSectionHead(sec); flashRow(row); } });
   const applyNA = () => cols.forEach(c => { const el = $(`[data-col="${c.key}"]`, m.body); if (el) el.classList.toggle('hidden', isNA(c, row)); });
-  const upd = () => { markDirty(); applyNA(); }; applyNA();
+  const upd = () => { markDirty(); applyNA(); if (sec.def.pressure && autoStatus(sec, row, cols) && typeof showStatus === 'function') showStatus(); }; applyNA();
   const rcol = cols.find(c => c.result);
   const showStatus = () => { if (!rcol) return; const el = $(`[data-c="${rcol.key}"]`, m.body); if (el) el.value = row[rcol.key] || ''; };
   $$('[data-c]', m.body).forEach(el => { const h = () => { const c = el.dataset.c; const old = row[c]; row[c] = c === 'code' ? el.value.toUpperCase().trim() : el.value; if (rcol && c === rcol.key) row[c + '_m'] = !!row[c];
