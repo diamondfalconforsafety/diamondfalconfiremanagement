@@ -599,4 +599,6 @@ R.qrLabels = async function (items) {
     await DF.saveFile(doc.output('blob'), `QR_Labels_${new Date().toISOString().slice(0, 10)}.pdf`);
   } catch (e) { toast(e.message, 'err'); } finally { t.remove(); }
 };
+// 3.20: in the report view a code such as FM-200 or FHC-001 never breaks at its dash (text between tags only)
+{ const _html = R.html; R.html = function () { const out = _html.apply(this, arguments); return typeof out === 'string' ? out.replace(/>([^<]+)</g, (m, t) => '>' + t.replace(/([A-Za-z0-9])-(?=[A-Za-z0-9])/g, '$1\u2011') + '<') : out; }; }
 })();
