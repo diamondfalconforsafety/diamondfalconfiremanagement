@@ -282,7 +282,7 @@ function renderSimple() {
         <div class="card-b small muted" style="padding-top:0">Type of activity: <b>${esc(nm(R2.SERVICE_ACTIVITIES.find(a => a[0] === r.type) || ['', r.type, r.type]))} ✓</b></div></div>
       <div class="card"><div class="card-h"><span class="ttl">Services rendered</span><span class="small muted no-tr">الخدمات المقدمة</span></div><div class="card-b"><textarea class="inp" id="svText" rows="8" dir="auto" placeholder="What was done on this visit – e.g. Replaced damaged smoke detector, panel reset and tested.">${esc(sv.rendered || '')}</textarea><div class="simple-hint">Write in English, Arabic or both.</div></div></div>
       <div class="card"><div class="card-h"><span class="ttl">Spare parts used / required (optional)</span></div><div class="card-b stack" id="svParts">${sv.parts.map((p, i) => `<div class="sv-part" data-p="${i}"><input class="inp" data-pf="item" placeholder="Part / material" value="${esc(p.item || '')}"><input class="inp" data-pf="qty" placeholder="Qty" value="${esc(p.qty || '')}" inputmode="numeric"><input class="inp" data-pf="remarks" placeholder="Remarks – e.g. Replaced" value="${esc(p.remarks || '')}"><button class="btn ghost icon sm" data-pdel="${i}" title="Remove">${ic('trash')}</button></div>`).join('')}<button class="btn" id="svAddPart">${ic('plus')} Add part</button></div></div>
-      <div class="card"><div class="card-h"><span class="ttl">Signatures</span><span class="small muted">Sign on the screen with a finger</span></div><div class="card-b grid g2">${sigBox('df', 'Diamond Falcon representative')}${sigBox('client', 'Client representative')}</div></div>`;
+      <div class="card"><div class="card-h"><span class="ttl">Signatures</span><span class="small muted">Draw on the screen or upload a photo of the signature</span></div><div class="card-b grid g2">${sigBox('df', 'Diamond Falcon representative')}${sigBox('client', 'Client representative')}</div></div>`;
     $$('[data-sv]', el).forEach(i => i.oninput = i.onchange = () => { sv[i.dataset.sv] = i.value; if (i.dataset.sv === 'date') { h.inspection_date = i.value; } markDirty(); });
     $$('[data-now]', el).forEach(b => b.onclick = () => { const d = new Date(); const v = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; sv[b.dataset.now] = v; $(`[data-sv=${b.dataset.now}]`, el).value = v; markDirty(); });
     $$('[data-ssys]', el).forEach(cb => cb.onchange = () => { const k = cb.dataset.ssys; sv.systems = cb.checked ? [...new Set([...sv.systems, k])] : sv.systems.filter(x => x !== k); cb.closest('.sv-chip').classList.toggle('on', cb.checked); markDirty(); });
@@ -291,7 +291,7 @@ function renderSimple() {
     $('#svParts', el).oninput = e => { const p = e.target.closest('[data-p]'); if (!p || !e.target.dataset.pf) return; sv.parts[+p.dataset.p][e.target.dataset.pf] = e.target.value; markDirty(); };
     $$('[data-pdel]', el).forEach(b => b.onclick = () => { sv.parts.splice(+b.dataset.pdel, 1); markDirty(); draw(); });
     $$('[data-ssig]', el).forEach(b => b.onclick = async () => { const k = b.dataset.ssig; const cur = sv[k] || {};
-      const s = await DF.signPad({ title: k === 'df' ? 'Diamond Falcon representative' : 'Client representative', name: cur.name || (k === 'df' ? (S.me || {}).name || '' : ''), position: cur.position || (k === 'df' ? (S.me || {}).job_title || '' : ''), positionLabel: k === 'df' ? 'Position' : 'Position / company' });
+      const s = await DF.signPad({ title: k === 'df' ? 'Diamond Falcon representative' : 'Client representative', own: k === 'df', name: cur.name || (k === 'df' ? (S.me || {}).name || '' : ''), position: cur.position || (k === 'df' ? (S.me || {}).job_title || '' : ''), positionLabel: k === 'df' ? 'Position' : 'Position / company' });
       if (!s) return; sv[k] = s; markDirty(); draw(); });
   };
   draw();
@@ -1054,7 +1054,7 @@ function renderSigs() {
   const custBox = copy ? `<div class="sig-box"><div class="row"><b class="small grow">${custLabel}</b></div>${svc.img ? `<img src="${svc.img}" alt="signature"><div class="small"><b>${esc(svc.name || '')}</b>${svc.position ? ' · ' + esc(svc.position) : ''}</div><div class="xs muted">Copied from the Service Report · ${fmtDate(svc.date, true)}</div>` : '<div class="small muted" style="margin-top:10px">The customer has not signed the Service Report yet.</div>'}</div>`
     : sig.customer ? box('customer', c.customer_signature_label || "Customer's Signature")
     : `<div class="sig-box"><div class="row"><b class="small grow">${custLabel}</b></div><div class="small muted" style="margin-top:10px">Left blank – the client signs and stamps the printed report by hand.</div></div>`;
-  $('#sigCard').innerHTML = `<div class="card-h"><span class="ttl">Signatures</span><span class="small muted">Sign on the phone screen with your finger</span></div>
+  $('#sigCard').innerHTML = `<div class="card-h"><span class="ttl">Signatures</span><span class="small muted">Draw on the screen or upload a photo of the signature</span></div>
     ${Ed.rep.type !== 'checklist' ? `<div class="card-b svc-cta"><div class="grow" style="min-width:200px"><b>Service Report</b><div class="small muted">One page for today's visit – the customer signs it on site. The PPM report is sent later.</div></div><button class="btn navy lg" id="goSvc">${ic('sign')} <span>${svc.img ? 'Open Service Report (signed)' : 'Service Report – customer signs'}</span></button></div>` : ''}
     <div class="card-b grid g2">${box('staff', c.staff_signature_label || 'DFFS Staff Signature')}${custBox}</div>
     <div class="card-b" style="padding-top:0"><label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="custCopy" ${copy ? 'checked' : ''} style="width:18px;height:18px"><span>Copy client signature from Service Report</span></label><div class="xs muted">Leave unticked: the PPM report goes out with the client's box blank for a hand signature.</div></div>`;
@@ -1064,32 +1064,76 @@ function renderSigs() {
   $$('[data-unsig]', $('#sigCard')).forEach(b => b.onclick = () => { delete sig[b.dataset.unsig]; markDirty(); renderSigs(); });
 }
 // finger signature pad – used by the PPM report and the service report
-DF.signPad = function ({ title = 'Signature', name = '', position = '', positionLabel = 'Position' } = {}) {
+// 3.22: a signature can be drawn, uploaded from a photo (paper background removed automatically) or – for your own
+// signature – taken from the one saved on this device. Every report (PPM, Service, Flow Test, Technical, Emergency …) uses this window.
+DF.sigKey = () => 'dfs_mysig_' + (((S && S.me) || {}).email || ((S && S.me) || {}).id || 'me');
+DF.cleanSignature = function (img, rot = 0) { // photo of a signature on paper → transparent PNG 500×190, ink in dark blue
+  const max = 1400; const sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height; const k = Math.min(1, max / Math.max(sw, sh));
+  const w0 = Math.round(sw * k), h0 = Math.round(sh * k); const odd = rot % 180 !== 0;
+  const c = document.createElement('canvas'); c.width = odd ? h0 : w0; c.height = odd ? w0 : h0; const x = c.getContext('2d');
+  x.translate(c.width / 2, c.height / 2); x.rotate(rot * Math.PI / 180); x.drawImage(img, -w0 / 2, -h0 / 2, w0, h0);
+  const d = x.getImageData(0, 0, c.width, c.height); const px = d.data; const n = c.width * c.height; const lum = new Uint8Array(n);
+  for (let i = 0; i < n; i++) lum[i] = (px[i * 4] * 299 + px[i * 4 + 1] * 587 + px[i * 4 + 2] * 114) / 1000;
+  const hist = new Array(256).fill(0); lum.forEach(v => hist[v]++); let acc = 0, paper = 255; for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > n * 0.5) { paper = v; break; } }
+  const cut = Math.max(40, paper - 45), soft = 30; let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+  for (let y = 0; y < c.height; y++) for (let xx = 0; xx < c.width; xx++) { const i = y * c.width + xx; const v = lum[i];
+    const a = v >= cut ? 0 : Math.min(255, Math.round(255 * (cut - v) / soft)); px[i * 4] = 11; px[i * 4 + 1] = 42; px[i * 4 + 2] = 107; px[i * 4 + 3] = a;
+    if (a > 90) { if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+  if (x1 < 0) return null; // nothing that looks like ink
+  x.setTransform(1, 0, 0, 1, 0, 0); x.putImageData(d, 0, 0);
+  const pad = 12; x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(c.width - 1, x1 + pad); y1 = Math.min(c.height - 1, y1 + pad);
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1; const out = document.createElement('canvas'); out.width = 500; out.height = 190;
+  const f = Math.min(480 / bw, 175 / bh); const dw = bw * f, dh = bh * f; out.getContext('2d').drawImage(c, x0, y0, bw, bh, (500 - dw) / 2, (190 - dh) / 2, dw, dh);
+  return out.toDataURL('image/png');
+};
+DF.signPad = function ({ title = 'Signature', name = '', position = '', positionLabel = 'Position', own = false } = {}) {
   return new Promise(res => {
-    let done = false;
+    let done = false; let saved = null; try { saved = JSON.parse(localStorage.getItem(DF.sigKey()) || 'null'); } catch (e) { saved = null; }
     const m = modal({ title, wide: true, onClose: () => { if (!done) res(null); },
       body: `<div class="grid g2"><div class="field"><label class="f">Name</label><input class="inp" id="sgN" value="${esc(name)}"></div><div class="field"><label class="f">${esc(positionLabel)}</label><input class="inp" id="sgP" value="${esc(position)}"></div></div>
-        <label class="f" style="margin-top:12px">Sign below</label><canvas class="sig-pad" id="sgC"></canvas>`,
+        <div class="sg-tabs" role="tablist"><button type="button" class="on" data-sgt="draw">✍️ Draw</button><button type="button" data-sgt="photo">📷 Upload photo</button>${own ? `<button type="button" data-sgt="saved">⭐ Saved</button>` : ''}</div>
+        <div data-sgp="draw"><label class="f">Sign below with a finger or the mouse</label><canvas class="sig-pad" id="sgC"></canvas></div>
+        <div data-sgp="photo" class="hidden"><div class="small muted" style="margin-bottom:8px">Sign on white paper with a dark pen, then take a photo of it. The paper background is removed automatically.</div>
+          <div class="row" style="gap:8px;flex-wrap:wrap"><label class="btn">📷 Take photo<input type="file" accept="image/*" capture="environment" id="sgCam" hidden></label><label class="btn">🖼️ Choose picture<input type="file" accept="image/*" id="sgFile" hidden></label><button type="button" class="btn hidden" id="sgRot">↻ Rotate</button></div>
+          <div class="sig-prev hidden" id="sgPrevW"><img id="sgPrev" alt="Signature preview"></div><div class="small" id="sgMsg" aria-live="polite"></div></div>
+        ${own ? `<div data-sgp="saved" class="hidden">${saved && saved.img ? `<div class="sig-prev"><img src="${esc(saved.img)}" alt="Saved signature"></div><div class="small muted">Saved on this device. <a href="#" id="sgForget">Remove saved signature</a></div>` : `<div class="small muted" style="padding:14px 0">No saved signature yet. Draw or upload yours once and tick “Save as my signature”.</div>`}</div>
+          <label class="row small" style="gap:8px;margin-top:10px" id="sgRememberW"><input type="checkbox" id="sgRemember"> Save as my signature on this device (next time: one tap)</label>` : ''}`,
       foot: `<button class="btn" id="sgClr">Clear</button><span class="grow"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="sgOk">Save signature</button>` });
+    let tab = 'draw', photoImg = null, photoRot = 0, photoData = null;
+    const showTab = t => { tab = t; $$('[data-sgt]', m.el).forEach(b => { b.classList.toggle('on', b.dataset.sgt === t); b.setAttribute('aria-selected', b.dataset.sgt === t); }); $$('[data-sgp]', m.el).forEach(p => p.classList.toggle('hidden', p.dataset.sgp !== t)); $('#sgClr', m.el).classList.toggle('hidden', t === 'saved'); const rw = $('#sgRememberW', m.el); if (rw) rw.classList.toggle('hidden', t === 'saved'); if (t === 'draw') setTimeout(size, 30); };
+    $$('[data-sgt]', m.el).forEach(b => b.onclick = () => showTab(b.dataset.sgt));
     const cv = $('#sgC', m.el); const ctx = cv.getContext('2d'); let drawn = false;
-    const size = () => { const r = cv.getBoundingClientRect(); cv.width = r.width * 2; cv.height = r.height * 2; ctx.scale(2, 2); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#0b2a6b'; };
+    const size = () => { const r = cv.getBoundingClientRect(); if (!r.width) return; const keep = drawn ? cv.toDataURL() : null; cv.width = r.width * 2; cv.height = r.height * 2; ctx.setTransform(2, 0, 0, 2, 0, 0); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#0b2a6b'; if (keep) { const im = new Image(); im.onload = () => { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(im, 0, 0, cv.width, cv.height); ctx.setTransform(2, 0, 0, 2, 0, 0); }; im.src = keep; } };
     setTimeout(size, 30);
     let last = null;
     const pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); last = pos(e); };
     cv.onpointermove = e => { if (!last) return; const p = pos(e); ctx.beginPath(); ctx.moveTo(...last); ctx.lineTo(...p); ctx.stroke(); last = p; drawn = true; };
     cv.onpointerup = cv.onpointercancel = () => { last = null; };
-    $('#sgClr', m.el).onclick = () => { ctx.clearRect(0, 0, cv.width, cv.height); drawn = false; };
+    const msg = (t, bad) => { const e = $('#sgMsg', m.el); e.textContent = t; e.style.color = bad ? 'var(--red)' : ''; };
+    const showPhoto = () => { photoData = photoImg ? DF.cleanSignature(photoImg, photoRot) : null; const w = $('#sgPrevW', m.el);
+      if (!photoData) { w.classList.add('hidden'); $('#sgRot', m.el).classList.add('hidden'); return msg('No signature found in this photo – use white paper, a dark pen and good light, then try again.', true); }
+      $('#sgPrev', m.el).src = photoData; w.classList.remove('hidden'); $('#sgRot', m.el).classList.remove('hidden'); msg('Background removed. Rotate if needed, then tap Save signature.'); };
+    const pick = e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return; if (!/^image\//.test(f.type || 'image/')) return msg('Please choose a picture.', true);
+      msg('Preparing the signature…'); const u = URL.createObjectURL(f); const im = new Image(); im.onload = () => { photoImg = im; photoRot = 0; showPhoto(); URL.revokeObjectURL(u); }; im.onerror = () => { msg('This picture could not be opened – try another one.', true); URL.revokeObjectURL(u); }; im.src = u; };
+    $('#sgCam', m.el).onchange = pick; $('#sgFile', m.el).onchange = pick;
+    $('#sgRot', m.el).onclick = () => { photoRot = (photoRot + 90) % 360; showPhoto(); };
+    const fg = $('#sgForget', m.el); if (fg) fg.onclick = e => { e.preventDefault(); try { localStorage.removeItem(DF.sigKey()); } catch (er) { } saved = null; $('[data-sgp="saved"]', m.el).innerHTML = '<div class="small muted" style="padding:14px 0">Saved signature removed.</div>'; };
+    $('#sgClr', m.el).onclick = () => { if (tab === 'photo') { photoImg = null; photoData = null; $('#sgPrevW', m.el).classList.add('hidden'); $('#sgRot', m.el).classList.add('hidden'); msg(''); } else { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); ctx.restore(); drawn = false; } };
+    if (own && saved && saved.img) showTab('saved');
     $('#sgOk', m.el).onclick = () => {
-      if (!drawn) return toast('Please sign in the box', 'warn');
-      const out = document.createElement('canvas'); out.width = 500; out.height = 190; out.getContext('2d').drawImage(cv, 0, 0, 500, 190);
-      done = true; res({ name: $('#sgN', m.el).value, position: $('#sgP', m.el).value, img: out.toDataURL('image/png'), date: new Date().toISOString() }); m.close();
+      let img = null, how = tab;
+      if (tab === 'draw') { if (!drawn) return toast('Please sign in the box', 'warn'); const out = document.createElement('canvas'); out.width = 500; out.height = 190; out.getContext('2d').drawImage(cv, 0, 0, 500, 190); img = out.toDataURL('image/png'); }
+      else if (tab === 'photo') { if (!photoData) return toast('Please take or choose a photo of the signature', 'warn'); img = photoData; }
+      else { if (!saved || !saved.img) return toast('No saved signature yet – draw or upload one', 'warn'); img = saved.img; }
+      const rem = $('#sgRemember', m.el); if (own && rem && rem.checked && tab !== 'saved') { try { localStorage.setItem(DF.sigKey(), JSON.stringify({ img, at: new Date().toISOString() })); } catch (e) { } }
+      done = true; res({ name: $('#sgN', m.el).value, position: $('#sgP', m.el).value, img, how, date: new Date().toISOString() }); m.close();
     };
   });
 };
 async function signDialog(k) {
   const sig = Ed.rep.header.signatures; const cur = sig[k] || {};
-  const r = await DF.signPad({ title: k === 'staff' ? 'Staff signature' : 'Customer signature', name: cur.name || (k === 'staff' ? S.me.name : ''), position: cur.position || (k === 'staff' ? S.me.job_title || '' : '') });
+  const r = await DF.signPad({ title: k === 'staff' ? 'Staff signature' : 'Customer signature', own: k === 'staff', name: cur.name || (k === 'staff' ? S.me.name : ''), position: cur.position || (k === 'staff' ? S.me.job_title || '' : '') });
   if (!r) return; sig[k] = r; markDirty(); renderSigs();
 }
 
