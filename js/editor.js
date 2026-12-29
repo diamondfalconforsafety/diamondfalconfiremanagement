@@ -219,7 +219,7 @@ DF.route('/report/:id', async ({ id, params }) => {
   // 3.19: photos taken offline (still waiting in the phone's queue) are shown again after the app is reopened
   DF.Outbox.all().then(items => { const mine = items.filter(i => i.kind === 'photo' && ((rep.id && i.reportId === rep.id) || (rep.localId && i.localId === rep.localId)) && i.blob); if (!mine.length || Ed.rep !== rep) return; mine.forEach(i => { if (!Ed.pendingPhotos.some(x => x._q === i.id)) Ed.pendingPhotos.push({ _q: i.id, row_key: i.row_key, url: URL.createObjectURL(i.blob), description: i.description || '' }); }); if (DF.Tech && rep.type === 'technical') { const b = document.querySelector('.tr-wrap'); if (b) renderSections(); } }).catch(() => {});
   // a site checklist made before an app update gets the improved checklist layout (saved like any change)
-  if (rep.type === 'checklist' && DF.Local && DF.Local.upDefs && DF.Local.upDefs(rep.sections)) setTimeout(() => { if (Ed.rep === rep) markDirty(); }, 0);
+  if ((rep.type === 'checklist' || rep.status === 'draft' || rep.status === 'returned') && DF.Local && DF.Local.upDefs && DF.Local.upDefs(rep.sections)) setTimeout(() => { if (Ed.rep === rep) markDirty(); }, 0);
   DF.setLeaveGuard(async () => { if (Ed.dirty && Ed.rep.id) { await save({ silent: true }); if (!Ed.dirty) return true; } return !Ed.dirty || await confirmDlg('You have unsaved changes. Leave without saving? (A copy is kept on this device.)', { ok: 'Leave', danger: true }); });
   renderEditor();
   if (params && params.get('gen') === '1') setTimeout(() => { const b = document.getElementById('subBtn'); if (b) b.click(); }, 400); // 'Generate' pressed on the preview page

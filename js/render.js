@@ -6,7 +6,8 @@ const R = DF.Render = {};
 
 const valTxt = v => Array.isArray(v) ? v.join(', ') : (v == null ? '' : String(v));
 const fmtDT = v => v && /T\d\d:\d\d/.test(v) ? new Date(v).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : v;
-const pdfCols = sec => DF.liveCols(sec).filter(c => !c.detail && c.pdf !== false);
+const pdfCols = sec => { const tc = ((((DF.state && DF.state.templates) || []).find(x => x.key === sec.template) || {}).definition || {}).columns || []; // 3.20: optional readings (pdfIfFilled) left out of the report when nobody filled them
+  const opt = k => tc.some(x => x.key === k && x.pdfIfFilled); return DF.liveCols(sec).filter(c => !c.detail && c.pdf !== false && !((c.pdfIfFilled || opt(c.key)) && !(sec.rows || []).some(r => r[c.key] != null && String(r[c.key]).trim() !== ''))); };
 const withUnit = (c, r) => c.unitKey && r[c.key] !== '' && r[c.key] != null ? `${r[c.key]} ${r[c.unitKey] || 'bar'}` : r[c.key]; // 3.17: pressure in bar or psi
 // pump room: one column per pump (rows = details and checks), so 1–5 pumps read side by side
 const isNA = (c, row) => !!(c.naFor && (c.naFor.values || []).includes(row[c.naFor.key]));
