@@ -139,6 +139,9 @@ async function api(method, url, body, opts = {}) {
 }
 DF.api = api; DF.ApiError = ApiError;
 // columns shown for a section: those still in the current template (removed columns disappear from old checklists & reports too)
+// 3.23: units that follow the row (pump power: HP for electric / jockey, GPM for diesel) and fixed suffixes (Run time: M)
+DF.colUnit = (c, r) => c.unitBy ? (((c.unitBy.map || {})[(r || {})[c.unitBy.key]]) || '') : (c.suffix || '');
+DF.withUnitOf = (c, r, v) => { const u = DF.colUnit(c, r); return u && v != null && /^\s*\d+([.,]\d+)?\s*$/.test(String(v)) ? `${String(v).trim()} ${u}` : v; };
 DF.liveCols = sec => { const cols = (sec.def && sec.def.columns) || []; const t = ((DF.state && DF.state.templates) || []).find(x => x.key === sec.template);
   if (!t || !t.definition || !Array.isArray(t.definition.columns)) return cols; const keep = new Set(t.definition.columns.map(c => c.key)); const live = cols.filter(c => keep.has(c.key)); return live.length ? live : cols; };
 DF.attUrl = a => a.url || (window.DF_API ? `${window.DF_API}/api/attachments/${a.id}?t=${encodeURIComponent(localStorage.getItem('dfs_token') || '')}` : '/api/attachments/' + a.id);

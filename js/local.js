@@ -346,7 +346,8 @@ DF.Local = {
   upDefs(sections) {
     let changed = false;
     for (const n of sections || []) {
-      const t = all('templates').find(x => x.key === n.template && x.definition); if (!t) continue; const nd = t.definition;
+      const cands = [all('templates').find(x => x.key === n.template && x.definition), ((window.DF && DF.state && DF.state.templates) || []).find(x => x.key === n.template && x.definition)].filter(Boolean); // 3.23: also the app's current built-in template (cloud mode)
+      const t = cands.sort((a, b) => ((b.definition.rev || 0) - (a.definition.rev || 0)))[0]; if (!t) continue; const nd = t.definition;
       if ((nd.rev || 0) <= ((n.def || {}).rev || 0)) continue;
       const oldTitle = (n.def || {}).title;
       if (n.mode === 'checklist') { const f = n.fields = n.fields || {};

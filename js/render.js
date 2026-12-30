@@ -16,7 +16,8 @@ const pumpHead = (r, i, d = {}) => (d.headName && r[d.headName]) || [r.code || `
 const groupsOf = (sec, rows) => { const by = sec.def.groupBy; const all = rows.map((r, i) => [r, i]);
   if (!by || !rows.some(r => r[by]) || !DF.liveCols(sec).some(c => c.key === by)) return [{ name: '', items: all }];
   const out = []; all.forEach(x => { const n = x[0][by] || 'Other'; let g = out.find(o => o.name === n); if (!g) out.push(g = { name: n, items: [] }); g.items.push(x); }); return out; };
-const transposeRows = (sec, rows) => pdfCols(sec).filter(c => !(c.type === 'code' && !sec.def.headName) && c.key !== sec.def.headName && !(sec.def.groupBy === c.key && rows.some(r => r[c.key]))).map(c => ({ c, cells: rows.map(r => isNA(c, r) ? '—' : valTxt(r[c.key])) }));
+const transposeRows = (sec, rows) => { const out = []; pdfCols(sec).filter(c => !(c.type === 'code' && !sec.def.headName) && c.key !== sec.def.headName && !(sec.def.groupBy === c.key && rows.some(r => r[c.key]))).forEach(c => { if (c.group) out.push({ group: c.group }); // 3.23: group headings (Inspection, Pump maintenance …)
+  out.push({ c, cells: rows.map(r => isNA(c, r) ? '—' : valTxt(DF.withUnitOf ? DF.withUnitOf(c, r, r[c.key]) : r[c.key])) }); }); return out; };
 const reportTitle = rep => rep.type === 'checklist' ? 'Site Checklist – Equipment List' : rep.type === 'ppm' ? `${rep.header.frequency || 'Monthly'} PPM Inspection Report` : (rep.title || (rep.sections[0] && rep.sections[0].def.title) || TYPE_LABEL[rep.type] + ' Report');
 const sectionLabel = s => s.title + (s.unit ? ` — ${s.unit}` : '');
 function photoCaption(rep, a) {
@@ -132,7 +133,7 @@ R.html = function (rep, company, photoSrc) {
       const gs = groupsOf(s, rows);
       gs.forEach(G => { if (G.name) h += `<div class="sub-title">${esc((d.groupLabel || 'Group') + ': ' + G.name)} <span>(${G.items.length} ${esc((d.itemWord || 'item').toLowerCase())}${G.items.length > 1 ? 's' : ''})</span></div>`;
       chunk(G.items, 4).forEach(grp => { const tr = transposeRows(s, grp.map(g => g[0]));
-        h += `<table><thead><tr><th style="text-align:left;width:34%">Item</th>${grp.map(([r, i]) => `<th>${esc(pumpHead(r, i, d))}</th>`).join('')}</tr></thead><tbody>${tr.map(t => `<tr><td class="k" style="font-weight:700;background:#f3f5f9">${esc(t.c.label)}</td>${t.cells.map(v => t.c.type === 'check' ? ck(v) : `<td class="c ${t.c.result && v && t.c.good && !t.c.good.includes(v) ? 'no' : ''}">${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`; });
+        h += `<table><thead><tr><th style="text-align:left;width:34%">Item</th>${grp.map(([r, i]) => `<th>${esc(pumpHead(r, i, d))}</th>`).join('')}</tr></thead><tbody>${tr.map(t => t.group ? `<tr><td colspan="${grp.length + 1}" class="grp-row">${esc(t.group)}</td></tr>` : `<tr><td class="k" style="font-weight:700;background:#f3f5f9">${esc(t.c.label)}</td>${t.cells.map(v => t.c.type === 'check' ? ck(v) : `<td class="c ${t.c.result && v && t.c.good && !t.c.good.includes(v) ? 'no' : ''}">${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`; });
       }); // groups
       if (!rows.length) h += `<div class="comments">No ${esc((d.itemWord || 'item').toLowerCase())}s recorded.</div>`;
       if (d.legend) h += `<div class="legend-note">Note: ${esc(d.legend)}</div>`;
@@ -276,9 +277,9 @@ R.buildPdf = async function (rep, company, photoUrl) {
         doc.text(`${(d.groupLabel || 'Group').toUpperCase()}: ${G.name}   (${G.items.length} ${(d.itemWord || 'item').toLowerCase()}${G.items.length > 1 ? 's' : ''})`, M + 2, y + 4.2); doc.setTextColor(20); doc.setFont('helvetica', 'normal'); y += 7.5; }
       for (const grp of chunk(G.items, 4)) {
         const tr = transposeRows(s, grp.map(g => g[0]));
-        table({ head: [['Item', ...grp.map(([r, i]) => pumpHead(r, i, d))]], body: tr.map(t => [t.c.label, ...t.cells]), fs: 8,
+        table({ head: [['Item', ...grp.map(([r, i]) => pumpHead(r, i, d))]], body: tr.map(t => t.group ? [{ content: t.group, colSpan: grp.length + 1, styles: { fillColor: [230, 234, 242], textColor: NAVY, fontStyle: 'bold', fontSize: 7.4, halign: 'left' } }] : [t.c.label, ...t.cells]), fs: 8,
           columnStyles: Object.fromEntries([[0, { fontStyle: 'bold', fillColor: [243, 245, 249], cellWidth: 52 }], ...grp.map((g, i) => [i + 1, { halign: 'center' }])]),
-          didParseCell: d2 => { if (d2.section !== 'body' || d2.column.index === 0) return; const c = tr[d2.row.index].c; const v = d2.cell.raw;
+          didParseCell: d2 => { if (d2.section !== 'body' || d2.column.index === 0) return; const c = tr[d2.row.index].c; if (!c) return; const v = d2.cell.raw;
             if (c.type === 'check') { if (v === 'OK') { d2.cell.styles.textColor = [13, 122, 82]; d2.cell.styles.fontStyle = 'bold'; } if (v === 'NO') { d2.cell.styles.textColor = [196, 38, 29]; d2.cell.styles.fillColor = [253, 236, 234]; d2.cell.styles.fontStyle = 'bold'; } }
             if (c.result && v && c.good && !c.good.includes(v)) { d2.cell.styles.textColor = [196, 38, 29]; d2.cell.styles.fontStyle = 'bold'; } } });
       }

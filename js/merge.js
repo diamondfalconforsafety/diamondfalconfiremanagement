@@ -43,7 +43,7 @@ function mergeSection(cur, base, mine) {
   const { rows: cr, ...cRest } = cur, { rows: br, ...bRest } = base, { rows: mr, ...mRest } = mine;
   const out = mergeObj(cRest, bRest, mRest);
   if (cr || mr) out.rows = mergeKeyed(cr, br, mr, 'k', (c, b, m) => mergeObj(c, b, m));
-  out.def = copy(cur.def || mine.def);
+  out.def = copy(mine.def && ((mine.def.rev || 0) > ((cur.def || {}).rev || 0)) ? mine.def : (cur.def || mine.def)); // 3.23: a newer checklist layout (higher rev) is kept when saving
   return out;
 }
 function mergeReport(cur, base, mine) {
