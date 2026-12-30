@@ -775,8 +775,8 @@ function addMany(sec) {
     <div class="field am-bl hidden"><label class="f">Buildings (one per line)</label><textarea class="inp" name="blds" rows="3" placeholder="Main Building
 Villa
 Attallah Building"></textarea></div>
-    <div class="grid g2"><div class="field"><label class="f">Location text (optional)</label><input class="inp" name="loc" placeholder="e.g. Corridor"></div><div class="field"><label class="f">Numbers</label><input class="inp" readonly id="amNo"></div></div>
-    <div id="amPv"></div></form>`, foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" id="amGo">${ic('plus')} <span id="amGoT">Add</span></button>` });
+    <div class="grid g3"><div class="field"><label class="f">Location text (optional)</label><input class="inp" name="loc" placeholder="e.g. Corridor"></div><div class="field"><label class="f">Start from · يبدأ من</label><input class="inp" name="start" type="number" min="1" max="99999" inputmode="numeric" id="amStart"></div><div class="field"><label class="f">Numbers</label><input class="inp" readonly id="amNo"></div></div>
+    <div id="amWarn"></div><div id="amPv"></div></form>`, foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" id="amGo">${ic('plus')} <span id="amGoT">Add</span></button>` });
   const f = $('#amF', m.el); const FL = ['B2', 'B1', 'G', ...Array.from({ length: 60 }, (_, i) => String(i + 1))];
   const flName = x => x === 'G' ? 'Ground Floor' : /^B/.test(x) ? 'Basement ' + x.slice(1) : `Floor ${x}`;
   const build = () => { const d = Object.fromEntries(new FormData(f)); const qty = Math.max(0, Math.min(2000, parseInt(d.qty, 10) || 0));
@@ -785,22 +785,30 @@ Attallah Building"></textarea></div>
     const per = Math.ceil(qty / places.length); const rows = [];
     for (let i = 0; i < qty; i++) { const pl = places[Math.min(places.length - 1, Math.floor(i / per))]; const base = { location: [pl, d.loc].filter(Boolean).join(' – ') || undefined };
       if (typeC && d[typeC.key]) base[typeC.key] = d[typeC.key]; if (capC && d.capacity) base.capacity = d.capacity; rows.push(blankRow(sec, base)); }
-    return { rows, per, places }; };
+    // 3.24: numbers start from 001 for a new section (or after this section's last number); the user can change the start
+    const P = rows.length ? DF.Num.prefix(sec, rows[0]) : DF.Num.prefix(sec, {}); const w = DF.Num.width(sec);
+    if (!startSet || startP !== P) { startP = P; f.start.value = DF.Num.nextIn(Ed.rep.sections, sec, P); }
+    const st = Math.max(1, parseInt(f.start.value, 10) || 1);
+    rows.forEach((r, i) => { r[nc.key] = `${P}-${String(st + i).padStart(w, '0')}`; });
+    const used = DF.Num.usedKeys(Ed.rep.sections); const clash = rows.filter(r => used.has(`${P}-${parseInt(r[nc.key].split('-').pop(), 10)}`));
+    return { rows, per, places, P, w, clash, used }; };
+  let startSet = false, startP = null, lastWarn = null;
   const draw = () => { const sp = f.spread.value; $$('.am-fl', f).forEach(x => x.classList.toggle('hidden', !['floors', 'both'].includes(sp))); $('.am-bl', f).classList.toggle('hidden', !['bld', 'both'].includes(sp));
-    const { rows, per, places } = build(); const tmp = { ...sec, rows: [...sec.rows.map(x => ({ ...x })), ...rows.map(x => ({ ...x }))] }; DF.Num.fill([tmp], { ...(Ed.rep.header || {}) }, { addCol: false });
-    const added = tmp.rows.slice(sec.rows.length); $('#amNo', m.el).value = added.length ? `${added[0][nc.key]} → ${added[added.length - 1][nc.key]}` : '';
+    const { rows, per, places, P, w, clash, used } = build(); const added = rows;
+    const where = clash.length ? used.get(`${P}-${parseInt(clash[0][nc.key].split('-').pop(), 10)}`) : null;
+    const wh = clash.length ? `<div class="alert warn small" style="margin:0">${ic('warn')} <div><b>${clash.length} of these number(s) are already used</b> in “${esc(where && where !== sec ? where.title : sec.title)}” of this site (e.g. ${esc(clash[0][nc.key])}). Two items with the same number get mixed up in the equipment list and QR codes. · بعض هذه الأرقام مستخدمة مسبقاً
+      <div style="margin-top:6px"><button type="button" class="btn sm" id="amFree">Use the next free numbers</button> <span class="muted">or keep these numbers if you are sure</span></div></div></div>` : '';
+    if (wh !== lastWarn) { $('#amWarn', m.el).innerHTML = wh; lastWarn = wh; } // unchanged: keep the button (a redraw on blur would swallow the tap)
+    const fb = $('#amFree', m.el); if (fb) fb.onclick = () => { let n = Math.max(1, parseInt(f.start.value, 10) || 1); const q = rows.length; const ok = k => { for (let i = 0; i < q; i++) if (used.has(`${P}-${k + i}`)) return false; return true; }; while (!ok(n)) n++; f.start.value = n; startSet = true; draw(); };
+    $('#amNo', m.el).value = added.length ? `${added[0][nc.key]} → ${added[added.length - 1][nc.key]}` : '';
     $('#amGoT', m.el).textContent = `Add ${rows.length} item(s)`;
     $('#amPv', m.el).innerHTML = rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>No.</th><th>Location</th><th>${esc(typeC ? typeC.short || typeC.label : '')}</th><th>${capC ? 'Capacity' : ''}</th></tr></thead><tbody>${added.slice(0, 4).map(r => `<tr><td class="no-tr"><b>${esc(r[nc.key])}</b></td><td class="no-tr">${esc(r.location || '')}</td><td>${esc(typeC ? r[typeC.key] || '' : '')}</td><td>${esc(r.capacity || '')}</td></tr>`).join('')}${added.length > 4 ? `<tr><td colspan="4" class="muted small">… ${added.length - 4} more${places.length > 1 ? ` · about ${per} per ${['bld'].includes(f.spread.value) ? 'building' : 'floor'}` : ''} – every row can be changed after adding</td></tr>` : ''}</tbody></table></div>` : ''; };
-  f.oninput = f.onchange = draw; draw();
+  f.oninput = f.onchange = e => { if (e && e.target && e.target.name === 'start') startSet = true; draw(); }; draw();
   $('#amGo', m.el).onclick = () => { const { rows } = build(); if (!rows.length) return toast('Enter how many items', 'warn'); sec.rows.push(...rows); DF.Num.fill(Ed.rep.sections, Ed.rep.header, { addCol: false }); m.close(); markDirty(); sec._redraw(); refreshSectionHead(sec); toast(`${rows.length} item(s) added – change any row if needed`, 'ok', 4000); };
 }
-async function nextCode(sec) {
-  const prefix = sec.def.codePrefix || 'EQ';
-  try { let { code } = await api('GET', '/api/equipment/next-code?prefix=' + prefix);
-    // avoid clashing with unsaved rows in this report
-    const used = new Set(Ed.rep.sections.flatMap(s => (s.rows || []).map(r => r.code)));
-    while (used.has(code)) { const n = parseInt(code.split('-').pop(), 10) + 1; code = `${prefix}-${String(n).padStart(5, '0')}`; }
-    return code; } catch { return `${prefix}-${Date.now().toString().slice(-6)}`; }
+async function nextCode(sec) { // 3.24: the next number of THIS section (a new section starts at 001), skipping numbers used elsewhere in the checklist
+  const last = (sec.rows || [])[sec.rows.length - 1] || {}; const P = DF.Num.prefix(sec, { kind: last.kind, type: last.type });
+  return `${P}-${String(DF.Num.nextIn(Ed.rep.sections, sec, P)).padStart(DF.Num.width(sec), '0')}`;
 }
 async function loadSiteEquipment(sec) {
   const cat = sec.def.equipmentCategory; if (!cat) return toast('This section has no equipment category', 'warn');

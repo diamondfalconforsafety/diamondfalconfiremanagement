@@ -37,6 +37,15 @@ function mergeKeyed(cur, base, mine, key, mergeItem) {
     for (let j = i - 1; j >= 0; j--) { const p = out.findIndex(x => x[key] === mine[j][key]); if (p >= 0) { at = p + 1; break; } }
     out.splice(at, 0, copy(m)); have.add(m[key]);
   });
+  // 3.24: I moved items (section up / down, row up / down): keep my order. Items only others have stay in their place.
+  const inB = new Set(base.map(x => x[key])), inM = new Set(mine.map(x => x[key]));
+  const bo = base.map(x => x[key]).filter(k => inM.has(k)), mo = mine.map(x => x[key]).filter(k => inB.has(k));
+  if (bo.join('\u0001') !== mo.join('\u0001')) {
+    const pos = new Map(out.map((x, i) => [x[key], i])); const mineHere = mine.map(x => x[key]).filter(k => pos.has(k));
+    const slots = out.map((x, i) => inM.has(x[key]) ? i : -1).filter(i => i >= 0); const byKey = new Map(out.map(x => [x[key], x])); const res = out.slice();
+    slots.forEach((slot, n) => { res[slot] = byKey.get(mineHere[n]); });
+    return res;
+  }
   return out;
 }
 function mergeSection(cur, base, mine) {

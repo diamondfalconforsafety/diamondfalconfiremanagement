@@ -55,18 +55,27 @@ const Num = DF.Num = {
   // the number column of a section; a section without one (e.g. extinguishers) gets an "ID" column first
   ensureCol(sec) { if (sec.mode !== 'table' || !sec.def) return null; let c = numCol(sec); if (!c) { c = { key: 'code', label: 'ID', short: 'ID', type: 'code' }; sec.def.columns = [c, ...(sec.def.columns || [])]; } return c; },
   // fill every empty number (existing numbers are kept; FHC-1 is written FHC-001); returns how many were filled / tidied
+  width: sec => NUM_W[sec.template] || 3,
+  parse: v => { const m = String(v || '').trim().match(/^([A-Za-z]+)[-_ ]?0*(\d+)$/); return m ? [m[1].toUpperCase(), +m[2]] : null; },
+  // 3.24: numbers already used in the checklist ("EXT-12" keys), optionally leaving one section out
+  usedKeys(sections, skip) { const u = new Map(); (sections || []).filter(x => x.mode === 'table' && x.def && x.template !== 'fire_pumps' && x !== skip).forEach(sec => { const c = numCol(sec) || { key: 'code' }; (sec.rows || []).forEach(r => { if (String(r[c.key] || '').trim()) u.set(numKey(r[c.key]), sec); }); }); return u; },
+  // 3.24: the first number for new items of a section: after the highest number of THIS section (an empty section starts at 1), skipping numbers used elsewhere
+  nextIn(sections, sec, P) { const c = numCol(sec) || { key: 'code' }; let n = 0; (sec.rows || []).forEach(r => { const q = c && Num.parse(r[c.key]); if (q && q[0] === P) n = Math.max(n, q[1]); }); const used = Num.usedKeys(sections); n++; while (used.has(`${P}-${n}`)) n++; return n; },
+  // fill every empty number (existing numbers are kept; FHC-1 is written FHC-001); returns how many were filled / tidied
+  // 3.24: each section continues its own series (a new section starts at 001); a number already used anywhere in the checklist is skipped
   fill(sections, header, opts = {}) {
-    const max = {}; const used = new Set(); let filled = 0, tidied = 0, dup = 0; const h = header || {}; const keep = h.num_max || {};
+    const max = {}; let filled = 0, tidied = 0, dup = 0; const h = header || {}; const keep = h.num_max || {};
     const tables = (sections || []).filter(x => x.mode === 'table' && x.def && x.template !== 'fire_pumps');
-    tables.forEach(sec => { const c = numCol(sec); if (!c) return; (sec.rows || []).forEach(r => { const v = String(r[c.key] || '').trim(); const m = v.match(/^([A-Za-z]+)[-_ ]?0*(\d+)$/); if (m) { const P = m[1].toUpperCase(); max[P] = Math.max(max[P] || 0, +m[2]); } }); });
-    Object.entries(keep).forEach(([P, n]) => { max[P] = Math.max(max[P] || 0, +n || 0); });
+    const used = new Set(), seen = new Set();
+    tables.forEach(sec => { const c = numCol(sec) || { key: 'code' }; (sec.rows || []).forEach(r => { const v = String(r[c.key] || '').trim(); if (v) used.add(numKey(v)); const q = Num.parse(v); if (q) max[q[0]] = Math.max(max[q[0]] || 0, q[1]); }); });
     for (const sec of tables) {
       if (!(sec.rows || []).length) continue;
       const c = numCol(sec) || (opts.addCol !== false ? Num.ensureCol(sec) : null); if (!c) continue;
+      const smax = {}; sec.rows.forEach(r => { const q = Num.parse(r[c.key]); if (q) smax[q[0]] = Math.max(smax[q[0]] || 0, q[1]); });
       for (const r of sec.rows) { const v = String(r[c.key] || '').trim(); const P = pfxOf(sec, r); const w = NUM_W[sec.template] || 3;
-        if (!v) { max[P] = (max[P] || 0) + 1; r[c.key] = `${P}-${String(max[P]).padStart(w, '0')}`; filled++; }
+        if (!v) { let n = (smax[P] || 0) + 1; while (used.has(`${P}-${n}`)) n++; smax[P] = n; r[c.key] = `${P}-${String(n).padStart(w, '0')}`; used.add(numKey(r[c.key])); filled++; }
         else { const m = v.match(/^([A-Za-z]+)[-_ ]?(\d+)$/); if (m && m[1].toUpperCase() === P && (m[2].length < w || v !== `${P}-${m[2]}`)) { const t = `${P}-${String(+m[2]).padStart(Math.max(w, String(+m[2]).length), '0')}`; if (t !== v) { r[c.key] = t; tidied++; } } }
-        const k = numKey(r[c.key]); if (used.has(k)) dup++; used.add(k); } }
+        const k = numKey(r[c.key]); if (seen.has(k)) dup++; seen.add(k); } }
     h.num_max = { ...keep, ...max }; return { filled, tidied, dup };
   },
   // two items with the same number: the later ones get the next free number
