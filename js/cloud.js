@@ -459,6 +459,15 @@ const C = DF.Cloud = {
     return data ? (await fetch(data)).blob() : null;
   },
   delBlob(id, team) { return (team ? db.collection('tblobs') : col('blobs')).doc(String(id)).delete().catch(() => {}); },
+  // 3.25: company-wide DFS numbers (DFS 27001, 27002 … – the series starts again every year); null when there is no internet
+  async dfsNext() {
+    if (!navigator.onLine) return null; const yr = new Date().getFullYear(); const ref = db.collection('counters').doc('dfs-' + yr);
+    try {
+      const n = await Promise.race([db.runTransaction(async t => { const d = await t.get(ref); const v = (d.exists ? d.data().value : 0) + 1; t.set(ref, { value: v, by: user.uid, at: new Date().toISOString() }); return v; }),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 20000))]);
+      return `DFS ${String(yr).slice(2)}${String(n).padStart(3, '0')}`;
+    } catch (e) { console.warn('DFS number', e && e.message); return null; }
+  },
   // sequential report numbers shared by all phones (DF-PPM-2026-0001, 0002, …)
   async nextNo(base) {
     const ref = col('kv').doc('counter_' + base.replace(/[^A-Za-z0-9-]/g, ''));

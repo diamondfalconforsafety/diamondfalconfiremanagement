@@ -1,0 +1,19 @@
+{
+ "version": "3.25",
+ "size": "6.9 MB",
+ "apk": "download/DF-Fire-Safety.apk",
+ "notes": [
+  "Service Report follows the PPM report – your own text is kept",
+  "Fire suppression type shown as FM-200, CO2, Fire-Pro or Wet Chemical",
+  "Emergency, Repair and Installation: one simple page like the Service Report",
+  "Reports fit on one page",
+  "Update message inside the app"
+ ],
+ "notes_ar": [
+  "تقرير الخدمة يتبع تقرير الصيانة الدورية – يبقى النص الذي كتبته",
+  "يظهر نوع نظام الإطفاء: FM-200 أو CO2 أو Fire-Pro أو الكيماويات الرطبة",
+  "الطوارئ والإصلاح والتركيب: صفحة واحدة بسيطة مثل تقرير الخدمة",
+  "التقارير في صفحة واحدة",
+  "رسالة التحديث داخل التطبيق"
+ ]
+}

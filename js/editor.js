@@ -235,7 +235,9 @@ function renderEditor() {
   if (DF.isSimple(r)) { // Emergency / Installation / Repair: one simple page in the Service / Work Completion Report format
     $('#page').innerHTML = `<div class="ed-bar" id="edbar"></div>${DF.reviewBanner ? DF.reviewBanner(r) : ''}<div id="simpleBody"></div><div class="card sec-card" id="photoCard"></div>
       ${r.id ? `<div class="small muted" style="text-align:center;padding:10px">Created ${fmtDate(r.created_at, true)} by ${esc(r.created_by_name || '')}</div>` : ''}`;
-    renderBar(); renderSimple(); renderPhotos(); $('#photoCard .ttl').textContent = 'Photos (optional)'; return;
+    renderBar(); renderSimple(); renderPhotos(); $('#photoCard .ttl').textContent = 'Photos (optional)';
+    if (r.id && (r.header || {}).dfs_need && !(r.header || {}).dfs && DF.Dfs) DF.Dfs.assign(r.id).then(n => { if (!n || Ed.rep !== r) return; r.header.dfs = n; delete r.header.dfs_need; renderBar(); }); // 3.25: DFS number
+    return;
   }
   const miss = DF.Num && (CL || r.type === 'ppm') ? DF.Num.missing(r.sections) : 0;
   $('#page').innerHTML = `<div class="ed-bar" id="edbar"></div>${DF.reviewBanner ? DF.reviewBanner(r) : ''}<div class="card sec-card hidden" id="teamCard"></div>
@@ -280,7 +282,7 @@ function renderSimple() {
         <div class="field"><label class="f">Time out</label><div class="row nowrap"><input class="inp" type="time" data-sv="time_out" value="${esc(sv.time_out || '')}"><button class="btn sm" data-now="time_out">Now</button></div></div></div></div>
       <div class="card"><div class="card-h"><span class="ttl">Type of system</span></div><div class="card-b sv-chips">${R2.SERVICE_SYSTEMS.map(x => `<label class="sv-chip ${sv.systems.includes(x[0]) ? 'on' : ''}"><input type="checkbox" data-ssys="${x[0]}" ${sv.systems.includes(x[0]) ? 'checked' : ''}><span class="no-tr">${esc(nm(x))}</span></label>`).join('')}</div>
         <div class="card-b small muted" style="padding-top:0">Type of activity: <b>${esc(nm(R2.SERVICE_ACTIVITIES.find(a => a[0] === r.type) || ['', r.type, r.type]))} ✓</b></div></div>
-      <div class="card"><div class="card-h"><span class="ttl">Services rendered</span><span class="small muted no-tr">الخدمات المقدمة</span></div><div class="card-b"><textarea class="inp" id="svText" rows="8" dir="auto" placeholder="What was done on this visit – e.g. Replaced damaged smoke detector, panel reset and tested.">${esc(sv.rendered || '')}</textarea><div class="simple-hint">Write in English, Arabic or both.</div></div></div>
+      <div class="card"><div class="card-h"><span class="ttl">${esc(R2.boxTitle(r)[2])}</span><span class="small muted no-tr">${esc(R2.boxTitle(r)[1])}</span></div><div class="card-b"><textarea class="inp" id="svText" rows="8" dir="auto" placeholder="What was done on this visit – e.g. Replaced damaged smoke detector, panel reset and tested.">${esc(sv.rendered || '')}</textarea><div class="simple-hint">Write in English, Arabic or both.</div></div></div>
       <div class="card"><div class="card-h"><span class="ttl">Spare parts used / required (optional)</span></div><div class="card-b stack" id="svParts">${sv.parts.map((p, i) => `<div class="sv-part" data-p="${i}"><input class="inp" data-pf="item" placeholder="Part / material" value="${esc(p.item || '')}"><input class="inp" data-pf="qty" placeholder="Qty" value="${esc(p.qty || '')}" inputmode="numeric"><input class="inp" data-pf="remarks" placeholder="Remarks – e.g. Replaced" value="${esc(p.remarks || '')}"><button class="btn ghost icon sm" data-pdel="${i}" title="Remove">${ic('trash')}</button></div>`).join('')}<button class="btn" id="svAddPart">${ic('plus')} Add part</button></div></div>
       <div class="card"><div class="card-h"><span class="ttl">Signatures</span><span class="small muted">Draw on the screen or upload a photo of the signature</span></div><div class="card-b grid g2">${sigBox('df', 'Diamond Falcon representative')}${sigBox('client', 'Client representative')}</div></div>`;
     $$('[data-sv]', el).forEach(i => i.oninput = i.onchange = () => { sv[i.dataset.sv] = i.value; if (i.dataset.sv === 'date') { h.inspection_date = i.value; } markDirty(); });
@@ -406,6 +408,7 @@ async function submitDlg(r) {
 }
 DF.submitDlg = submitDlg; DF.unansweredItems = unansweredItems;
 async function statusAction(act, body = {}) {
+  if (act === 'submit' && DF.Dfs && (Ed.rep.header || {}).dfs_need && !(Ed.rep.header || {}).dfs) { const n = await DF.Dfs.assign(Ed.rep.id); if (n) { Ed.rep.header.dfs = n; delete Ed.rep.header.dfs_need; } } // 3.25: number before Generate (without internet it comes later)
   try { const rep = await api('POST', `/api/reports/${Ed.rep.id}/${act}`, body); Object.assign(Ed.rep, { status: rep.status, version: rep.version, updated_at: rep.updated_at }); toast({ submit: Ed.rep.type === 'ppm' ? 'Report submitted for approval' : 'Report generated – sent to the administrator and the Report File (no approval needed)', approve: 'Report approved', return: 'Report returned to draft' }[act]); renderBar(); }
   catch (e) { toast(e.message, 'err'); }
 }

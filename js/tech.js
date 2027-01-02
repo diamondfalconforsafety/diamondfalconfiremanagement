@@ -351,7 +351,7 @@ DF.Tech.buildPdf = async function (rep, company, photoUrl) {
       doc.setDrawColor(...RED); doc.setLineWidth(0.9); doc.line(M, 25, W - M, 25); doc.setLineWidth(0.2); }
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(90); doc.setDrawColor(210, 214, 222); doc.line(M, H - 12.5, W - M, H - 12.5);
     doc.text(T(`${no} | ${md.site} | ${K.title} Technical Report`), M, H - 7.5); doc.text(`Page ${i} of ${n}`, W - M, H - 7.5, { align: 'right' }); doc.setTextColor(20); }
-  doc.setProperties({ title: `${no} ${md.site}`.trim(), subject: `${K.title} Technical Report`, creator: 'DF Fire Safety app' });
+  doc.setProperties({ title: DF.Render.fileName(no, md.site).replace(/\.pdf$/, ''), subject: `${K.title} Technical Report`, creator: 'DF Fire Safety app' });
   return doc;
 };
 // ---------- on-screen preview (same content as the PDF)

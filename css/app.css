@@ -595,3 +595,12 @@ select.inp { max-width: 100%; }
 /* 3.23 pump card check groups and report group rows */
 .rc-checks .rc-grp, .stack .rc-grp { grid-column: 1 / -1; color: #d71920; font-weight: 800; font-size: 11px; letter-spacing: .4px; margin: 6px 0 0; }
 .rpt td.grp-row { background: #e6eaf2; color: var(--navy); font-weight: 800; font-size: 10.5px; letter-spacing: .4px; text-align: left; }
+/* 3.25 update message (Android app) */
+.upd-top{display:flex;gap:12px;align-items:center}
+.upd-top svg{width:34px;height:34px;flex:none;color:#fff;background:var(--navy,#22396b);border-radius:10px;padding:7px}
+.upd-notes{margin:0 0 0 18px;padding:0;font-size:13px;line-height:1.5}
+.upd-steps{margin:12px 0 8px 18px;padding:0;font-size:14px;line-height:1.6}
+[dir=rtl] .upd-notes,[dir=rtl] .upd-steps{margin:0 18px 0 0}
+/* 3.25 DFS number in red at the top of the Service Report, like the paper form */
+.sv-rpt .sv-no{text-align:center;color:#d71920;font-weight:800;font-size:20px;margin:2px 0 4px}
+.sv-rpt .sv-no:empty{display:none}

@@ -32,7 +32,7 @@ function card(r, o = {}) {
   const pct = typeof r.progress === 'number' ? r.progress : null;
   return `<div class="card nd-card" data-id="${r.id}"${o.uid ? ` data-uid="${esc(o.uid)}"` : ''}>
     <div class="nd-top"><div class="grow"><b>${site}</b> <span class="badge draft">${B('Not completed', 'غير مكتمل')}</span> ${team} ${who}
-      <div class="xs muted">${esc(typeOf(r.type))} · ${esc(r.report_no || '')} · ${AR() ? 'بدأ' : 'started'} ${esc(fmtDate(r.created_at))} · ${AR() ? 'اليوم' : 'day'} ${days(r.created_at)}</div></div>
+      <div class="xs muted">${esc(typeOf(r.type))} · ${esc(DF.repNo(r) || r.report_no || '')} · ${AR() ? 'بدأ' : 'started'} ${esc(fmtDate(r.created_at))} · ${AR() ? 'اليوم' : 'day'} ${days(r.created_at)}</div></div>
       <div class="nd-btns">${o.bin ? `<button class="btn sm ok" data-restore>${ic('back')} ${B('Restore', 'استرجاع')}</button>`
         : `<button class="btn sm ok" data-open>${o.uid ? B('Open', 'فتح') : B('Continue', 'متابعة')} ▶</button>${o.canDel ? ` <button class="btn sm danger" data-del>${ic('trash')} ${B('Delete', 'حذف')}</button>` : ''}`}</div></div>
     ${pct !== null ? `<div class="nd-bar"><i style="width:${pct}%"></i></div>` : ''}
@@ -49,7 +49,7 @@ DF.route('/notdone', async ({ params }) => {
     $('#page').innerHTML = head(list.length) + (list.length ? list.map(r => card(r, { canDel: r.mine })).join('') : `<div class="empty">${ic('ok')}<div>${B('Nothing open – every report is submitted.', 'لا يوجد شيء مفتوح – كل التقارير مرسلة.')}</div></div>`);
     $$('.nd-card [data-open]').forEach(b => b.onclick = () => DF.go('/report/' + b.closest('.nd-card').dataset.id));
     $$('.nd-card [data-del]').forEach(b => b.onclick = async () => { const id = +b.closest('.nd-card').dataset.id; const r = list.find(x => x.id === id);
-      if (!(await confirmDlg(`<b>${esc(r.site_name || r.title || '')}</b> · ${esc(r.report_no || '')} · ${r.progress}%<br><br>${BT('It goes to the Recycle bin for 30 days, then it is deleted for good.', 'سيُنقل إلى سلة المحذوفات لمدة 30 يوماً ثم يُحذف نهائياً.')}`, { title: BT('Delete this unfinished report?', 'حذف هذا التقرير غير المكتمل؟'), ok: BT('Delete', 'حذف'), danger: true }))) return;
+      if (!(await confirmDlg(`<b>${esc(r.site_name || r.title || '')}</b> · ${esc(DF.repNo(r) || r.report_no || '')} · ${r.progress}%<br><br>${BT('It goes to the Recycle bin for 30 days, then it is deleted for good.', 'سيُنقل إلى سلة المحذوفات لمدة 30 يوماً ثم يُحذف نهائياً.')}`, { title: BT('Delete this unfinished report?', 'حذف هذا التقرير غير المكتمل؟'), ok: BT('Delete', 'حذف'), danger: true }))) return;
       try { await api('DELETE', '/api/reports/' + id); toast(BT('Moved to the Recycle bin (30 days)', 'نُقل إلى سلة المحذوفات (30 يوماً)')); DF.render(); } catch (e) { toast(e.message, 'err'); } });
     return;
   }
@@ -73,7 +73,7 @@ DF.route('/notdone', async ({ params }) => {
     + (list.length ? list.map(r => card({ ...r, progress: pctOf(r), team: r.team ? { lead: r.team.lead_name } : null, site_name: r.site_name || r.title }, { uid: r._uid, who: r._who, canDel: true })).join('') : `<div class="empty">${ic('ok')}<div>${B('No unfinished reports.', 'لا توجد تقارير غير مكتملة.')}</div></div>`);
   $$('.nd-card [data-open]').forEach(b => b.onclick = () => { const c = b.closest('.nd-card'); DF.go(`/sv/report/${c.dataset.uid}/${c.dataset.id}`); });
   $$('.nd-card [data-del]').forEach(b => b.onclick = async () => { const c = b.closest('.nd-card'); const r = list.find(x => x.id === +c.dataset.id && x._uid === c.dataset.uid);
-    if (!(await confirmDlg(`<b>${esc(r.site_name || r.title || '')}</b> · ${esc(r.report_no || '')} · ${esc(r._who)}<br><br>${BT('It goes to the Recycle bin for 30 days, then it is deleted for good.', 'سيُنقل إلى سلة المحذوفات لمدة 30 يوماً ثم يُحذف نهائياً.')}`, { title: BT('Delete this unfinished report?', 'حذف هذا التقرير غير المكتمل؟'), ok: BT('Delete', 'حذف'), danger: true }))) return;
+    if (!(await confirmDlg(`<b>${esc(r.site_name || r.title || '')}</b> · ${esc(DF.repNo(r) || r.report_no || '')} · ${esc(r._who)}<br><br>${BT('It goes to the Recycle bin for 30 days, then it is deleted for good.', 'سيُنقل إلى سلة المحذوفات لمدة 30 يوماً ثم يُحذف نهائياً.')}`, { title: BT('Delete this unfinished report?', 'حذف هذا التقرير غير المكتمل؟'), ok: BT('Delete', 'حذف'), danger: true }))) return;
     try { await C().sv.remove(c.dataset.uid, +c.dataset.id); toast(BT('Moved to the Recycle bin (30 days)', 'نُقل إلى سلة المحذوفات (30 يوماً)')); DF.render(); } catch (e) { toast(e.message, 'err'); } });
 }, { nav: 'notdone' });
 // keep the count in the menu and on the home screen up to date

@@ -26,7 +26,10 @@ function photoCaption(rep, a) {
 }
 // report number people see: monthly PPM reports are named by date and site (DF-PPM-2026-12-15-Site); the internal number never changes
 DF.repNo = r => { if (!r) return ''; const d = String(r.inspection_date || (r.header && r.header.inspection_date) || '').slice(0, 10); const site = String(r.site_name || '').trim();
-  return r.type === 'ppm' && d && site ? `DF-PPM-${d}-${site}` : (r.report_no || ''); };
+  if (r.type === 'ppm') return d && site ? `DF-PPM-${d}-${site}` : (r.report_no || '');
+  const h = r.header || {}; const dfs = r.dfs || h.dfs; if (dfs) return dfs; // 3.25: Service / Emergency / Repair / Installation: DFS 27001 …
+  if (r.dfs_wait || (h.dfs_need && !h.dfs)) return 'DFS (waiting for internet)';
+  return r.report_no || ''; };
 const FREQS = ['Monthly', 'Quarterly', 'Semi-Annual', 'Annual'];
 const freqOf = h => FREQS.find(f => f.toLowerCase() === String((h && h.frequency) || '').toLowerCase()) || 'Monthly';
 R.freqOf = freqOf; R.FREQS = FREQS;
@@ -42,7 +45,7 @@ function infoRows(rep) {
     ['Project / Site', rep.site_name || '', 'Report No.', DF.repNo(rep)],
     ['Site Location', h.site_location || [rep.site_address, rep.site_city].filter(Boolean).join(', '), rep.type === 'ppm' ? 'Inspection Date' : 'Report Date', fmtDate(h.inspection_date)],
     ['Client / Company', h.client_name || rep.client_name || '', rep.type === 'ppm' ? 'Frequency' : 'Report Type', rep.type === 'ppm' ? '__FREQ__' : TYPE_LABEL[rep.type]],
-    ...(rep.type === 'ppm' ? [['Inspector / Engineer', h.engineer || h.inspector || '', 'Technician-1', h.technician1 || ''], ['', '', 'Technician-2', h.technician2 || '']]
+    ...(rep.type === 'ppm' ? [['Inspector / Engineer', h.engineer || h.inspector || '', 'Technician-1', h.technician1 || ''], [h.dfs ? 'Service Report' : '', h.dfs || '', 'Technician-2', h.technician2 || '']] // 3.25: the PPM names its Service Report (DFS number) in the empty cell
       : [['Inspector / Engineer', h.engineer || h.inspector || '', 'Technician-1', h.technician1 || ''], ['', '', 'Technician-2', h.technician2 || '']]),
   ];
 }
@@ -100,17 +103,21 @@ function simpleHtml(rep, company, photoSrc, repNo) {
   const photos = (rep.attachments || []).filter(a => /^image/.test(a.mime || ''));
   const SYS = R.SERVICE_SYSTEMS;
   return `<div class="rpt portrait sv-rpt"><div class="rpt-head"><img class="lg" src="${esc(c.logo_url || 'img/logo.png')}" alt="">${c.logo_file ? '' : '<img class="nb" src="img/name-block.png" alt="" style="height:34px;margin-left:auto">'}</div>
-    <div class="rpt-title sv-title"><span>SERVICE / WORK COMPLETION REPORT</span><span>تقرير زيارة</span></div>
-    <table class="info sv-info"><tbody>${[['CUSTOMER NAME', sv.customer, 'اسم العميل'], ['SITE NAME', sv.site, 'اسم الموقع'], ['LOCATION', sv.location, 'موقع الزيارة'], ['DATE', fmtDate(sv.date), 'التاريخ'], ['VISIT PERIOD', [sv.time_in, sv.time_out].filter(Boolean).join('  to  '), 'وقت الزيارة'], ['REPORT NO.', repNo || DF.repNo(rep), 'رقم التقرير']]
+    <div class="sv-no">${/^DFS/.test(R.serviceNo(rep)) ? esc(R.serviceNo(rep)) : ""}</div><div class="rpt-title sv-title"><span>${R.svTitle(rep)[0]}</span><span>${R.svTitle(rep)[1]}</span></div>
+    <table class="info sv-info"><tbody>${[['CUSTOMER NAME', sv.customer, 'اسم العميل'], ['SITE NAME', sv.site, 'اسم الموقع'], ['LOCATION', sv.location, 'موقع الزيارة'], ['DATE', fmtDate(sv.date), 'التاريخ'], ['VISIT PERIOD', [sv.time_in, sv.time_out].filter(Boolean).join('  to  '), 'وقت الزيارة'], ...R.svNoRows(rep)]
       .map(([en, v, ar]) => `<tr><td class="k">${en}</td><td><b>${esc(String(v || '').toUpperCase())}</b></td><td class="k" style="text-align:right">${ar}</td></tr>`).join('')}</tbody></table>
     <div class="sv-box"><div class="sv-lbl">TYPE OF SYSTEM COVERED · نوع النظام</div><div class="sv-sys">${SYS.map(x => `<div>${tick(sv.systems.includes(x[0]))} <span>${x[1]}</span> <span class="ar">${x[2]}</span></div>`).join('')}</div></div>
     <div class="sv-box"><div class="sv-lbl">TYPE OF ACTIVITY · نوع النشاط</div><div class="sv-act">${R.SERVICE_ACTIVITIES.map(([k, en, ar]) => `<div>${tick(sv.activities.includes(k))} ${en} <span class="ar">${ar}</span></div>`).join('')}</div></div>
-    <div class="sec-title"><span>SERVICES RENDERED</span><span>الخدمات المقدمة</span></div><div class="sv-text">${txt}</div>
+    <div class="sec-title"><span>${R.boxTitle(rep)[0]}</span><span>${R.boxTitle(rep)[1]}</span></div><div class="sv-text">${txt}</div>
     <table><thead><tr><th>Sr.</th><th>DEFECTIVE / SPARE PARTS · القطع</th><th>QTY · الكمية</th><th>REMARKS · ملاحظات</th></tr></thead><tbody>${(sv.parts || []).filter(p => p.item).map((p, i) => `<tr><td class="c">${i + 1}</td><td>${esc(p.item)}</td><td class="c">${esc(p.qty || '')}</td><td>${esc(p.remarks || '')}</td></tr>`).join('') || '<tr><td></td><td>No defective or spare parts required.</td><td></td><td></td></tr>'}</tbody></table>
     <table><tbody><tr>${sig(sv.df || {}, 'DIAMOND FALCON REPRESENTATIVE', 'مندوب الصقر الماسي')}${sig(sv.client || {}, 'CLIENT REPRESENTATIVE', 'مندوب العميل')}</tr></tbody></table>
     ${photos.length && photoSrc ? `<div class="sec-title new-page">PHOTO RECORD</div><div class="ph-grid">${photos.map(a => `<figure><img src="${photoSrc(a)}" loading="lazy" alt=""><figcaption>${esc(a.description || '')}</figcaption></figure>`).join('')}</div>` : ''}</div>`;
 }
 // the Service / Work Completion page on screen: a simple report is itself that page; a PPM shows its automatic Service Report (no photos, as in its PDF)
+// 3.25: title of the page and the number rows (REPORT NO. = DFS number; a PPM / detailed report is named in its own row)
+R.svTitle = rep => ({ emergency: ['EMERGENCY SERVICE REPORT', 'تقرير خدمة طارئة'], repair: ['REPAIR SERVICE REPORT', 'تقرير خدمة إصلاح'], installation: ['INSTALLATION SERVICE REPORT', 'تقرير خدمة تركيب'] })[DF.isSimple && DF.isSimple(rep) ? rep.type : ''] || ['SERVICE / WORK COMPLETION REPORT', 'تقرير زيارة'];
+R.svNoRows = rep => { const alone = (DF.isSimple && DF.isSimple(rep)) || rep.type === 'service'; const rows = [['REPORT NO.', R.serviceNo(rep), 'رقم التقرير']];
+  if (!alone) rows.push(rep.type === 'ppm' ? ['PPM REPORT', DF.repNo(rep), 'تقرير الصيانة'] : ['DETAILED REPORT', `${R.reportWord(rep)} ${DF.repNo(rep)}`, 'التقرير المفصل']); return rows; };
 R.serviceHtml = (rep, company, photoSrc) => rep.type === 'service' ? simpleHtml(rep, company, null, DF.repNo(rep)) : DF.isSimple && DF.isSimple(rep) ? simpleHtml(rep, company, photoSrc) : simpleHtml(rep, company, null, `${R.serviceNo(rep)}   (${R.reportWord(rep)} ${DF.repNo(rep)})`);
 R.html = function (rep, company, photoSrc) {
   if (rep.type === 'service') return simpleHtml(rep, company, null, DF.repNo(rep)); // 3.16: a Service Report on its own (no checklist)
@@ -211,7 +218,25 @@ async function imgData(url, maxPx) {
   return { data: c.toDataURL(png ? 'image/png' : 'image/jpeg', 0.85), w: c.width, h: c.height, fmt: png ? 'PNG' : 'JPEG' };
 }
 R.imgData = (u, m) => imgData(u, m);
+// 3.25: one-page visit reports – draw with smaller text (k < 1) until everything fits on page 1
+function fitScale(doc, k) { if (!k || k >= 1) return; const sf = doc.setFontSize.bind(doc), scaled = z => sf(z * k); doc.setFontSize = scaled;
+  const at = doc.autoTable.bind(doc); const sc = o => { if (!o) return o; const r = { ...o }; if (r.fontSize) r.fontSize *= k; if (typeof r.cellPadding === 'number') r.cellPadding *= k; if (r.minCellHeight) r.minCellHeight *= k; return r; };
+  // tables: sizes made smaller in the table settings (so rows get shorter too); while the table is drawn, text sizes are used as they are
+  doc.autoTable = o => { const c = { ...o, styles: sc({ fontSize: 10, cellPadding: 1.5, ...(o.styles || {}) }), headStyles: sc(o.headStyles), bodyStyles: sc(o.bodyStyles), footStyles: sc(o.footStyles) };
+    if (o.columnStyles) { c.columnStyles = {}; Object.keys(o.columnStyles).forEach(i => { c.columnStyles[i] = sc(o.columnStyles[i]); }); }
+    const wrap = f => f && (d => { if (d.cell && d.cell.styles && d.cell.styles.fontSize && !d.cell._fk && d.cell.section) { } return f(d); });
+    if (o.didParseCell) { const u = o.didParseCell; c.didParseCell = d => { const before = d.cell.styles.fontSize; u(d); if (d.cell.styles.fontSize !== before) d.cell.styles.fontSize *= k; }; } // sizes set per cell
+    doc.setFontSize = sf; try { return at(c); } finally { doc.setFontSize = scaled; } }; }
+const FIT_K = [1, 0.94, 0.88, 0.82, 0.77, 0.72, 0.68, 0.64, 0.6];
+const VISIT_TYPES = ['emergency', 'installation', 'repair'];
+// 3.25: the work box is named after the visit type
+R.boxTitle = rep => ({ emergency: ['EMERGENCY SERVICE RENDERED', 'الخدمة الطارئة المقدمة', 'Emergency service rendered'], repair: ['REPAIR SERVICE RENDERED', 'أعمال الإصلاح المقدمة', 'Repair service rendered'],
+  installation: ['INSTALLATION SERVICE RENDERED', 'أعمال التركيب المقدمة', 'Installation service rendered'] })[DF.isSimple && DF.isSimple(rep) ? rep.type : ''] || ['SERVICES RENDERED', 'الخدمات المقدمة', 'Services rendered'];
 R.buildPdf = async function (rep, company, photoUrl) {
+  if ((DF.isSimple && DF.isSimple(rep)) || rep.type === 'service') return R.buildServicePdf(rep, company, photoUrl);
+  return buildPdfOnce(rep, company, photoUrl, 1);
+};
+async function buildPdfOnce(rep, company, photoUrl, K) {
   if ((DF.isSimple && DF.isSimple(rep)) || rep.type === 'service') return R.buildServicePdf(rep, company, photoUrl);
   if (rep.type === 'technical' && DF.Tech) return DF.Tech.buildPdf(rep, company, photoUrl); // 3.18
   const T = v => String(v == null ? '' : v).replace(/\u00b7/g, '|');
@@ -333,6 +358,22 @@ R.buildPdf = async function (rep, company, photoUrl) {
     if (defs.length) table({ head: [['Sr.', 'System', 'Item / Location', 'Finding', 'Remarks']], body: defs.map((x, i) => [i + 1, x.section, x.item, x.issue, x.remarks]), columnStyles: { 0: { cellWidth: 8, halign: 'center' }, 3: { textColor: [196, 38, 29], fontStyle: 'bold' } } });
     else note('', 'No deficiencies found during this inspection. All inspected equipment was found in satisfactory condition.');
   }
+  const drawSigs = () => {
+  // signatures
+  if (CL) { /* a site checklist has no results and no signatures */ } else {
+  const sk = 1;
+  if (y > H - BOT - 42 * sk) { doc.addPage(); y = TOP; }
+  y += 3 * sk; const sw = (W - 2 * M - 10) / 2; const sig = rep.header.signatures || {};
+  [['staff', company.staff_signature_label || 'DFFS Staff Signature'], ['customer', company.customer_signature_label || "Customer's Signature"]].forEach(([k, label], i) => {
+    const x = M + i * (sw + 10); const cs = k === 'customer' ? custSig(rep) : staffSig(rep); const s = cs.s || {};
+    doc.setDrawColor(154, 163, 181); doc.rect(x, y, sw, 38 * sk); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.text(label, x + 3, y + 5 * sk);
+    if (cs && cs.none) { doc.setFont('helvetica', 'italic'); doc.setFontSize(7.8); doc.setTextColor(90); doc.text(['Not required for this report.', 'Inspection carried out and certified by', company.name || 'Diamond Falcon for Safety'], x + 3, y + 15); doc.setTextColor(20); return; }
+    if (cs && cs.note) { doc.setFont('helvetica', 'italic'); doc.setFontSize(6.8); doc.setTextColor(90); doc.text(cs.note, x + sw - 3, y + 5, { align: 'right' }); doc.setTextColor(20); }
+    if (s.img) doc.addImage(s.img, 'PNG', x + 3, y + 7 * sk, 45 * sk, 17 * sk);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7.8);
+    doc.text(`Name: ${s.name || ''}`, x + 3, y + 28 * sk); doc.text(`Position: ${s.position || ''}`, x + 3, y + 32 * sk); doc.text(`Date: ${s.date ? fmtDate(s.date, true) : ''}`, x + 3, y + 36 * sk);
+  }); }
+  doc._main = doc.internal.getNumberOfPages(); };
   // photos
   const photos = (rep.attachments || []).filter(a => /^image/.test(a.mime));
   cont = null;
@@ -350,19 +391,7 @@ R.buildPdf = async function (rep, company, photoUrl) {
     }
     if (col) y += ph + 10;
   }
-  // signatures
-  if (CL) { /* a site checklist has no results and no signatures */ } else {
-  if (y > H - BOT - 42) { doc.addPage(); y = TOP; }
-  y += 3; const sw = (W - 2 * M - 10) / 2; const sig = rep.header.signatures || {};
-  [['staff', company.staff_signature_label || 'DFFS Staff Signature'], ['customer', company.customer_signature_label || "Customer's Signature"]].forEach(([k, label], i) => {
-    const x = M + i * (sw + 10); const cs = k === 'customer' ? custSig(rep) : staffSig(rep); const s = cs.s || {};
-    doc.setDrawColor(154, 163, 181); doc.rect(x, y, sw, 38); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.text(label, x + 3, y + 5);
-    if (cs && cs.none) { doc.setFont('helvetica', 'italic'); doc.setFontSize(7.8); doc.setTextColor(90); doc.text(['Not required for this report.', 'Inspection carried out and certified by', company.name || 'Diamond Falcon for Safety'], x + 3, y + 15); doc.setTextColor(20); return; }
-    if (cs && cs.note) { doc.setFont('helvetica', 'italic'); doc.setFontSize(6.8); doc.setTextColor(90); doc.text(cs.note, x + sw - 3, y + 5, { align: 'right' }); doc.setTextColor(20); }
-    if (s.img) doc.addImage(s.img, 'PNG', x + 3, y + 7, 45, 17);
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(7.8);
-    doc.text(`Name: ${s.name || ''}`, x + 3, y + 28); doc.text(`Position: ${s.position || ''}`, x + 3, y + 32); doc.text(`Date: ${s.date ? fmtDate(s.date, true) : ''}`, x + 3, y + 36);
-  }); }
+  drawSigs();
   // header & footer on every page
   const n = doc.internal.getNumberOfPages(); const gen = fmtDate(new Date().toISOString(), true);
   for (let i = 1; i <= n; i++) {
@@ -385,7 +414,7 @@ R.buildPdf = async function (rep, company, photoUrl) {
     const data = { v: 1, kind: rep.type, site: rep.site_name || '', client: h.client_name || rep.client_name || '', address: h.site_location || [rep.site_address, rep.site_city].filter(Boolean).join(', '), made_by: h.made_by || rep.created_by_name || '', report_no: rep.report_no, header: { engineer: h.engineer || '', technician1: h.technician1 || '', technician2: h.technician2 || '', client_name: h.client_name || '', site_location: h.site_location || '' },
       sections: rep.sections.map(x => ({ template: x.template, title: x.title, unit: x.unit || '', fields: x.mode === 'checklist' ? { ...(x.fields || {}) } : undefined,
         rows: x.mode === 'table' ? (x.rows || []).map(r => { const o = {}; (x.def.columns || []).forEach(c => { if (keep(c) && r[c.key] != null && r[c.key] !== '') o[c.key] = r[c.key]; }); return o; }) : undefined })) };
-    doc.setProperties({ title: `${DF.repNo(rep)} ${rep.site_name || ''}`.trim(), subject: 'Diamond Falcon Fire Safety report', creator: 'DF Fire Safety app', keywords: 'DFFSMS1:' + btoa(unescape(encodeURIComponent(JSON.stringify(data)))) });
+    doc.setProperties({ title: R.fileName(DF.repNo(rep), rep.site_name).replace(/\.pdf$/, ''), subject: 'Diamond Falcon Fire Safety report', creator: 'DF Fire Safety app', keywords: 'DFFSMS1:' + btoa(unescape(encodeURIComponent(JSON.stringify(data)))) });
   } catch (e) { console.warn('pdf data', e); }
   return doc;
 };
@@ -396,7 +425,7 @@ R.SERVICE_SYSTEMS = [['fire_alarm', 'FIRE ALARM SYSTEM', 'نظام الإنذا�
   ['hose', 'HOSE REELS / LANDING VALVES', 'بكرات الخراطيم'], ['emergency', 'EMERGENCY LIGHTS', 'إنارة الطوارئ'], ['other', 'OTHER', 'أخرى']];
 R.SERVICE_ACTIVITIES = [['emergency', 'EMERGENCY', 'طارئة'], ['test', 'TEST', 'اختبار'], ['inspection', 'INSPECTION', 'فحص'], ['installation', 'INSTALLATION', 'تركيب'], ['ppm', 'PPM', 'دورية'], ['repair', 'REPAIR', 'إصلاح']];
 // PPM visit: DF-PPM-2026-0001 → DF-SR-2026-0001; other visits keep their type so numbers never repeat: DF-ESR-2026-0001 → DF-SR-ESR-2026-0001
-R.serviceNo = rep => { if ((DF.isSimple && DF.isSimple(rep)) || rep.type === 'service') return DF.repNo(rep) || 'SR'; const no = String(DF.repNo(rep) || ''); if (!no) return 'SR'; if (rep.type === 'ppm' || /-PPM-/i.test(no)) return no.replace(/-PPM-/i, '-SR-'); const m = no.match(/^([^-]+)-([A-Za-z]+)-(.+)$/); return m ? `${m[1]}-SR-${m[2]}-${m[3]}` : no + '-SR'; };
+R.serviceNo = rep => { if ((DF.isSimple && DF.isSimple(rep)) || rep.type === 'service') return DF.repNo(rep) || 'SR'; const hd = rep.header || {}; if (hd.dfs || rep.dfs) return hd.dfs || rep.dfs; if (hd.dfs_need || rep.dfs_wait) return 'DFS (waiting for internet)'; const no = String(DF.repNo(rep) || ''); if (!no) return 'SR'; if (rep.type === 'ppm' || /-PPM-/i.test(no)) return no.replace(/-PPM-/i, '-SR-'); const m = no.match(/^([^-]+)-([A-Za-z]+)-(.+)$/); return m ? `${m[1]}-SR-${m[2]}-${m[3]}` : no + '-SR'; };
 R.reportWord = rep => ({ technical: 'Technical report', flowtest: 'Flow test report', service: 'Service report', ppm: 'PPM report', emergency: 'Emergency report', installation: 'Installation report', repair: 'Repair report' })[rep.type] || 'Report';
 async function arabicFont(doc) {
   const AR = /[؀-ۿ]/;
@@ -409,29 +438,34 @@ async function arabicFont(doc) {
     const f = doc.getFont(); doc.setFont('ArabicPdf', /bold/i.test(f.fontStyle) ? 'bold' : 'normal'); const r = orig(t, x, y, o, ...rest); doc.setFont(f.fontName, f.fontStyle); return r; };
   return AR;
 }
-R.buildServicePdf = async function (rep, company, photoUrl) {
+R.buildServicePdf = async function (rep, company, photoUrl) { // 3.25: always one page – smaller text when there is a lot to fit
+  let doc; for (const k of FIT_K) { doc = await buildServiceOnce(rep, company, photoUrl, k); doc._k = k; if ((doc._main || 1) <= 1) return doc; }
+  doc = await buildServiceOnce(rep, company, photoUrl, 0.82); doc._k = 0.82; return doc; }; // too much for one page: readable text, continues on page 2
+async function buildServiceOnce(rep, company, photoUrl, K) {
   const SIMPLE = DF.isSimple && DF.isSimple(rep);
   await DF.loadPdfLibs();
   const sv = DF.Service.data(rep); const h = rep.header || {};
   const { jsPDF } = window.jspdf; const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
+  const AR0 = await arabicFont(doc); fitScale(doc, K); const k = K || 1;
   const W = 210, H = 297, M = 12; const NAVY = [15, 33, 66], RED = [215, 25, 32], LG = [243, 245, 249];
-  const AR = await arabicFont(doc);
+  const AR = AR0;
   const logo = await imgData(company.logo_url).catch(() => null); const nameBlock = company.logo_file ? null : await imgData('img/name-block.png').catch(() => null);
   if (logo) { let lh = 18, lw = lh * logo.w / logo.h; if (lw > 60) { lw = 60; lh = 60 * logo.h / logo.w; } doc.addImage(logo.data, logo.fmt, M, 7, lw, lh); }
   if (nameBlock) { const nh = 10, nw = nh * nameBlock.w / nameBlock.h; doc.addImage(nameBlock.data, 'PNG', W - M - nw, 10, nw, nh); }
   else { doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(...NAVY); doc.text(company.name || '', W - M, 15, { align: 'right' }); }
   doc.setDrawColor(...RED); doc.setLineWidth(0.9); doc.line(M, 27, W - M, 27); doc.setLineWidth(0.2); doc.setTextColor(20);
+  { const no = R.serviceNo(rep); if (/^DFS/.test(no)) { doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.setTextColor(...RED); doc.text(no, W / 2, 21, { align: 'center' }); doc.setTextColor(20); } } // 3.25: DFS number in red, like the paper form
   let y = 31;
   // title
   doc.setFillColor(...NAVY); doc.rect(M, y, W - 2 * M, 9, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(11.5);
-  doc.text('SERVICE / WORK COMPLETION REPORT', M + 3, y + 6.1); doc.setFontSize(12); doc.text('تقرير زيارة', W - M - 3, y + 6.3, { align: 'right' }); doc.setTextColor(20); y += 11;
+  const TT = R.svTitle(rep); doc.text(TT[0], M + 3, y + 6.1); doc.setFontSize(12); doc.text(TT[1], W - M - 3, y + 6.3, { align: 'right' }); doc.setTextColor(20); y += 11;
   const cell = (x, yy, w, hh, fill) => { if (fill) { doc.setFillColor(...fill); doc.rect(x, yy, w, hh, 'FD'); } else doc.rect(x, yy, w, hh); };
   doc.setDrawColor(150, 158, 175);
   // details: English label | value | Arabic label
   const rows = [['CUSTOMER NAME', sv.customer, 'اسم العميل'], ['SITE NAME', sv.site, 'اسم الموقع'], ['LOCATION', sv.location, 'موقع الزيارة'], ['DATE', fmtDate(sv.date), 'التاريخ'],
-    ['VISIT PERIOD', [sv.time_in, sv.time_out].filter(Boolean).join('  to  '), 'وقت الزيارة'], ['REPORT NO.', SIMPLE || rep.type === 'service' ? DF.repNo(rep) : `${R.serviceNo(rep)}   (${R.reportWord(rep)} ${DF.repNo(rep)})`, 'رقم التقرير']];
-  const lw = 40, aw = 30, vw = W - 2 * M - lw - aw, rh = 7;
-  rows.forEach(([en, v, ar]) => { doc.setFont('helvetica', 'bold'); doc.setFontSize(9); const ls = doc.splitTextToSize(String(v || '').toUpperCase(), vw - 5); const hh = Math.max(rh, 3 + ls.length * 4); // long text wraps inside its row
+    ['VISIT PERIOD', [sv.time_in, sv.time_out].filter(Boolean).join('  to  '), 'وقت الزيارة'], ...R.svNoRows(rep)];
+  const lw = 40, aw = 30, vw = W - 2 * M - lw - aw, rh = 7 * Math.max(k, 0.7);
+  rows.forEach(([en, v, ar]) => { doc.setFont('helvetica', 'bold'); doc.setFontSize(9); const ls = doc.splitTextToSize(String(v || '').toUpperCase(), vw - 5); const hh = Math.max(rh, 3 + ls.length * 4 * k); // long text wraps inside its row
     cell(M, y, lw, hh, LG); cell(M + lw, y, vw, hh); cell(M + lw + vw, y, aw, hh, LG);
     doc.setFontSize(8.6); doc.text(en, M + 2, y + 4.7); doc.setFontSize(9); doc.text(ls, M + lw + 2.5, y + 4.8);
     doc.setFontSize(9); doc.text(ar, M + lw + vw + aw - 2, y + 4.8, { align: 'right' }); y += hh; });
@@ -439,47 +473,48 @@ R.buildServicePdf = async function (rep, company, photoUrl) {
   // tick box
   const box = (x, yy, on) => { doc.setDrawColor(40); doc.setLineWidth(0.3); doc.rect(x, yy, 3.6, 3.6); if (on) { doc.setLineWidth(0.6); doc.setDrawColor(13, 122, 82); doc.line(x + 0.6, yy + 1.9, x + 1.5, yy + 3); doc.line(x + 1.5, yy + 3, x + 3.2, yy + 0.5); } doc.setLineWidth(0.2); doc.setDrawColor(150, 158, 175); };
   // systems covered (2 columns)
-  const SYS = R.SERVICE_SYSTEMS; const half = Math.ceil(SYS.length / 2); const sh = 6.2; const lab = 28;
+  const SYS = R.SERVICE_SYSTEMS; const half = Math.ceil(SYS.length / 2); const sh = 6.2 * Math.max(k, 0.7); const lab = 28;
   const sysH = half * sh; cell(M, y, lab, sysH, LG); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.4); doc.text(['TYPE OF', 'SYSTEM', 'COVERED'], M + lab / 2, y + sysH / 2 - 3.5, { align: 'center' }); doc.text('نوع النظام', M + lab / 2, y + sysH / 2 + 7.5, { align: 'center' });
   const cw = (W - 2 * M - lab) / 2;
   SYS.forEach(([k, en, ar], i) => { const col = i < half ? 0 : 1, rr = i % half; const x = M + lab + col * cw, yy = y + rr * sh; cell(x, yy, cw, sh);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(en.length > 24 ? 6.8 : 7.4); doc.text(en, x + 2, yy + 4.1); doc.setFontSize(7.6); doc.text(ar, x + cw - 8, yy + 4.2, { align: 'right' }); box(x + cw - 6, yy + 1.3, sv.systems.includes(k)); });
   y += sysH + 3;
   // type of activity
-  const ah = 11; cell(M, y, W - 2 * M, ah + 6); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.6); doc.text('TYPE OF ACTIVITY:', M + 2, y + 4.6); doc.text('نوع النشاط', W - M - 2, y + 4.6, { align: 'right' });
+  const ah = 11 * Math.max(k, 0.7), ak = Math.max(k, 0.7); cell(M, y, W - 2 * M, ah + 6 * ak); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.6); doc.text('TYPE OF ACTIVITY:', M + 2, y + 4.6); doc.text('نوع النشاط', W - M - 2, y + 4.6, { align: 'right' });
   const aw2 = (W - 2 * M - 4) / R.SERVICE_ACTIVITIES.length;
-  R.SERVICE_ACTIVITIES.forEach(([k, en, ar], i) => { const x = M + 2 + i * aw2; box(x + 2, y + 9.2, sv.activities.includes(k)); doc.setFont('helvetica', 'normal'); doc.setFontSize(7.6); doc.text(en, x + 7, y + 11.9); doc.setFontSize(7.6); doc.text(ar, x + 7, y + 15.6); });
-  y += ah + 9;
+  R.SERVICE_ACTIVITIES.forEach(([k, en, ar], i) => { const x = M + 2 + i * aw2; box(x + 2, y + 9.2 * ak, sv.activities.includes(k)); doc.setFont('helvetica', 'normal'); doc.setFontSize(7.6); doc.text(en, x + 7, y + 11.9 * ak); doc.setFontSize(7.6); doc.text(ar, x + 7, y + 15.6 * ak); });
+  y += ah + 9 * ak;
   // services rendered
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text('SERVICES RENDERED:', M, y + 3.5); doc.text('الخدمات المقدمة', W - M, y + 3.5, { align: 'right' }); y += 5.5;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(9); const BT = R.boxTitle(rep); doc.text(BT[0] + ':', M, y + 3.5); doc.text(BT[1], W - M, y + 3.5, { align: 'right' }); y += 5.5;
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8.6);
-  const lines = doc.splitTextToSize(sv.rendered || '', W - 2 * M - 6); const maxL = 22; const shown = lines.slice(0, maxL); if (lines.length > maxL) shown[maxL - 1] += ' …';
-  const rbH = Math.max(28, shown.length * 4.1 + 6); cell(M, y, W - 2 * M, rbH);
-  shown.forEach((l, i) => { if (AR.test(l)) { doc.setFont('ArabicPdf', 'normal'); doc.text(l, W - M - 3, y + 5 + i * 4.1, { align: 'right' }); doc.setFont('helvetica', 'normal'); } else doc.text(l, M + 3, y + 5 + i * 4.1); }); // Arabic lines from the right
+  const lines = doc.splitTextToSize(sv.rendered || '', W - 2 * M - 6); const shown = lines; const LH = 4.1 * k; // 3.25: all lines are printed (no cut-off)
+  const rbH = Math.max(28 * k, shown.length * LH + 6 * k); cell(M, y, W - 2 * M, rbH);
+  shown.forEach((l, i) => { if (AR.test(l)) { doc.setFont('ArabicPdf', 'normal'); doc.text(l, W - M - 3, y + 5 * k + i * LH, { align: 'right' }); doc.setFont('helvetica', 'normal'); } else doc.text(l, M + 3, y + 5 * k + i * LH); }); // Arabic lines from the right
   y += rbH + 4;
   // defective / spare parts required
   const parts = (sv.parts || []).filter(p => p.item);
   doc.autoTable({ startY: y, margin: { left: M, right: M, bottom: 16 }, theme: 'grid',
-    head: [['Sr.', 'DEFECTIVE / SPARE PARTS REQUIRED   القطع المطلوبة', 'QTY  الكمية', 'REMARKS   ملاحظات']],
+    head: [['Sr.', SIMPLE ? 'SPARE PARTS USED / REQUIRED   القطع المستخدمة' : 'DEFECTIVE / SPARE PARTS REQUIRED   القطع المطلوبة', 'QTY  الكمية', 'REMARKS   ملاحظات']],
     body: parts.length ? parts.map((p, i) => [i + 1, p.item, p.qty || '', p.remarks || '']) : [['', 'No defective or spare parts required.', '', '']],
     styles: { fontSize: 8.2, cellPadding: 1.4, lineColor: [150, 158, 175], lineWidth: 0.15, textColor: 20, valign: 'middle' }, headStyles: { fillColor: LG, textColor: 20, fontStyle: 'bold', halign: 'center', font: 'ArabicPdf', fontSize: 8 },
     columnStyles: { 0: { cellWidth: 10, halign: 'center' }, 2: { cellWidth: 24, halign: 'center' }, 3: { cellWidth: 46 } },
     didParseCell: d => { if (d.section === 'body' && AR.test(String(d.cell.raw))) { d.cell.styles.font = 'ArabicPdf'; d.cell.styles.halign = 'right'; } } });
-  y = doc.lastAutoTable.finalY + 6;
-  if (y > H - 62) { doc.addPage(); y = 20; }
+  y = doc.lastAutoTable.finalY + 6 * k; const gk = Math.max(k, 0.72); // 3.25: signature block shorter when the page is full
+  if (y > H - 16 - 29 * gk) { doc.addPage(); y = 20; }
   // signatures
   const sw = (W - 2 * M - 6) / 2;
   [[sv.df || {}, 'DIAMOND FALCON REPRESENTATIVE', 'مندوب الصقر الماسي'], [sv.client || {}, 'CLIENT REPRESENTATIVE', 'مندوب العميل']].forEach(([sg, en, ar], i) => {
     const x = M + i * (sw + 6); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.2); doc.text(en, x, y); doc.setFontSize(8.6); doc.text(ar, x + sw, y, { align: 'right' });
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.6); doc.text('NAME', x, y + 8); doc.text('الاسم', x + sw, y + 8, { align: 'right' }); doc.setFont('helvetica', 'bold'); doc.text(String(sg.name || ''), x + 14, y + 8);
-    doc.setFont('helvetica', 'normal'); if (sg.position) { doc.setFontSize(7.6); doc.text(String(sg.position), x + 14, y + 12); doc.setFontSize(8.6); }
-    doc.text('SIGN', x, y + 22); doc.text('التوقيع', x + sw, y + 22, { align: 'right' }); doc.setDrawColor(120); doc.line(x + 14, y + 23, x + sw - 14, y + 23);
-    if (sg.img) doc.addImage(sg.img, 'PNG', x + 16, y + 12.5, 34, 11);
-    if (sg.date) { doc.setFontSize(7); doc.setTextColor(90); doc.text(fmtDate(sg.date, true), x + 14, y + 27); doc.setTextColor(20); } });
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.6); doc.text('NAME', x, y + 8 * gk); doc.text('الاسم', x + sw, y + 8 * gk, { align: 'right' }); doc.setFont('helvetica', 'bold'); doc.text(String(sg.name || ''), x + 14, y + 8 * gk);
+    doc.setFont('helvetica', 'normal'); if (sg.position) { doc.setFontSize(7.6); doc.text(String(sg.position), x + 14, y + 12 * gk); doc.setFontSize(8.6); }
+    doc.text('SIGN', x, y + 22 * gk); doc.text('التوقيع', x + sw, y + 22 * gk, { align: 'right' }); doc.setDrawColor(120); doc.line(x + 14, y + 23 * gk, x + sw - 14, y + 23 * gk);
+    if (sg.img) doc.addImage(sg.img, 'PNG', x + 16, y + 12.5 * gk, 34 * gk, 11 * gk);
+    if (sg.date) { doc.setFontSize(7); doc.setTextColor(90); doc.text(fmtDate(sg.date, true), x + 14, y + 27 * gk); doc.setTextColor(20); } });
   // footer
   doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(90); doc.setDrawColor(210, 214, 222); doc.line(M, H - 12.5, W - M, H - 12.5);
   const addr = [company.address, company.phone, company.email].filter(Boolean).join(' | '); if (addr) doc.text(addr, W / 2, H - 8.5, { align: 'center' });
-  doc.text(`${R.serviceNo(rep)} · ${rep.site_name || ''}`, M, H - 4.5); doc.text(SIMPLE ? '' : rep.type === 'ppm' ? 'The detailed PPM report is sent separately.' : `Detailed report: ${DF.repNo(rep)}`, W - M, H - 4.5, { align: 'right' }); doc.setTextColor(20);
+  doc.text(`${R.serviceNo(rep)} · ${rep.site_name || ''}`, M, H - 4.5); doc.text(SIMPLE || rep.type === 'service' ? '' : rep.type === 'ppm' ? `Detailed PPM report: ${DF.repNo(rep)}` : `Detailed report: ${DF.repNo(rep)}`, W - M, H - 4.5, { align: 'right', maxWidth: 110 }); doc.setTextColor(20);
+  doc._main = doc.internal.getNumberOfPages();
   // simple Emergency / Installation / Repair report: its photos on the next page(s)
   const phs = SIMPLE && photoUrl ? (rep.attachments || []).filter(a => /^image/.test(a.mime || '')) : [];
   if (phs.length) { doc.addPage(); let py = 16; doc.setFillColor(...NAVY); doc.rect(M, py, W - 2 * M, 8, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.text('PHOTO RECORD', M + 3, py + 5.6); doc.setTextColor(20); py += 12;
@@ -487,11 +522,14 @@ R.buildServicePdf = async function (rep, company, photoUrl) {
     for (const a of phs) { const d = await imgData(photoUrl(a), 1400).catch(() => null); if (!d) continue; if (py + ph + 10 > H - 16) { doc.addPage(); py = 16; }
       const x = M + col * (pw + 6); let w = pw, hh = pw * d.h / d.w; if (hh > ph) { hh = ph; w = ph * d.w / d.h; } doc.addImage(d.data, d.fmt, x + (pw - w) / 2, py, w, hh);
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7.8); if (a.description) doc.text(String(a.description), x, py + ph + 4, { maxWidth: pw }); col = 1 - col; if (!col) py += ph + 10; } }
-  doc.setProperties({ title: `${R.serviceNo(rep)} ${rep.site_name || ''}`, subject: 'Service / Work Completion Report', creator: 'DF Fire Safety app' });
+  doc.setProperties({ title: R.fileName(R.serviceNo(rep), rep.site_name).replace(/\.pdf$/, ''), subject: 'Service / Work Completion Report', creator: 'DF Fire Safety app' });
   return doc;
-};
+}
 
-const pdfName = rep => `${DF.repNo(rep)}_${(rep.site_name || 'site').replace(/[^\w]+/g, '_')}_${rep.inspection_date || ''}.pdf`.replace(/_+/g, '_');
+// 3.25: the file is named once: "DF-PPM-2026-11-30-SITE.pdf" (the name already holds date and site); other reports "number - site.pdf"
+const fileSafe = t => String(t || '').replace(/[\/\\:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150);
+R.fileName = (no, site) => { const n = fileSafe(no), st = fileSafe(site); return (n && st && !n.toLowerCase().includes(st.toLowerCase()) ? `${n} - ${st}` : n || st || 'report') + '.pdf'; };
+const pdfName = rep => R.fileName(DF.repNo(rep), rep.site_name);
 R.downloadPdf = async function (id, rep) {
   const t = toastLoading('Generating PDF…');
   try { rep = rep || await api('GET', '/api/reports/' + id); const doc = await R.buildPdf(rep, S.company, DF.attUrl); await DF.saveFile(doc.output('blob'), pdfName(rep)); }

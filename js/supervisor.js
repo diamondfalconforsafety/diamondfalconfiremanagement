@@ -280,7 +280,7 @@ DF.route('/sv/library', async ({ params }) => {
     <div class="card-b small muted" style="text-align:center">${list.length} report(s)</div></div>`;
   $('#libF').onsubmit = e => { e.preventDefault(); DF.go('/sv/library?' + new URLSearchParams([...new FormData(e.target)].filter(([, v]) => v))); };
   const pdfOf = async r => { const rep = await C().sv.report(r._uid, r.id); return f.t === 'service' ? DF.Render.buildServicePdf(rep, rep.company || S.company) : DF.Render.buildPdf(rep, rep.company || S.company, a => a.url); };
-  const fileName = r => `${num(r)}_${(r.site_name || 'site').replace(/[^\w]+/g, '_')}.pdf`.replace(/[^\w.\- ]+/g, '_');
+  const fileName = r => DF.Render.fileName(num(r), r.site_name); // 3.25: report name once
   $$('.lib-row').forEach(row => row.onclick = async e => {
     const b = e.target.closest('[data-a]'); const r = list[+row.dataset.k]; const a = b ? b.dataset.a : 'open';
     if (a === 'open') { DF.go(`/sv/report/${r._uid}/${r.id}?from=lib${f.t === 'service' ? '&view=service' : ''}`); return; }
@@ -305,7 +305,7 @@ async function rfLoad(force) {
   rfCache = lists.flat(); return rfCache;
 }
 const rfNum = (r, svc) => svc ? DF.Render.serviceNo(r) : DF.repNo(r);
-const rfFile = (r, svc) => `${rfNum(r, svc)}_${(r.site_name || 'site').replace(/[^\w]+/g, '_')}.pdf`.replace(/[^\w.\- ]+/g, '_');
+const rfFile = (r, svc) => DF.Render.fileName(rfNum(r, svc), r.site_name);
 async function rfPdf(r, svc) { const rep = await C().sv.report(r._uid, r.id); return svc ? DF.Render.buildServicePdf(rep, rep.company || S.company) : DF.Render.buildPdf(rep, rep.company || S.company, a => a.url); }
 // print: the website opens the printer dialog; the app opens the share sheet (Print is one of its choices)
 async function printBlob(blob, name) {
@@ -445,7 +445,7 @@ DF.route('/sv/report/:uid/:id', async ({ uid, id, params }) => {
   const act = async (a, note) => { try { await C().sv.review(uid, rep.id, a, note); toast(a === 'approve' ? `Report ${DF.repNo(rep)} approved – the technician is notified` : `Report ${DF.repNo(rep)} returned to the technician`); DF.go(back.slice(1)); } catch (e) { toast(errText(e), 'err'); } };
   const svcView = params.get('view') === 'service';
   if (svcView) { const bn = document.createElement('div'); bn.className = 'card'; bn.style.margin = '12px 0 0'; bn.innerHTML = `<div class="card-b row" style="gap:10px"><div class="grow"><b>Service Report ${esc(DF.Render.serviceNo(rep))}</b><div class="small muted">The client-signed page of this visit. Shown below. The full PPM report is in the PPM folder.</div></div></div>`; const tb = $('#page .rpt-toolbar'); tb.after(bn); }
-  $('#sPdf').onclick = async () => { try { if (svcView) { const doc = await DF.Render.buildServicePdf(rep, rep.company || S.company); await DF.saveFile(doc.output('blob'), `${DF.Render.serviceNo(rep)}_${(rep.site_name || 'site').replace(/[^\w]+/g, '_')}.pdf`); return; } const doc = await DF.Render.buildPdf(rep, rep.company, a => a.url); await DF.saveFile(doc.output('blob'), `${DF.repNo(rep)}_${(rep.site_name || 'site').replace(/[^\w]+/g, '_')}.pdf`); } catch (e) { toast('PDF failed: ' + e.message, 'err'); } };
+  $('#sPdf').onclick = async () => { try { if (svcView) { const doc = await DF.Render.buildServicePdf(rep, rep.company || S.company); await DF.saveFile(doc.output('blob'), DF.Render.fileName(DF.Render.serviceNo(rep), rep.site_name)); return; } const doc = await DF.Render.buildPdf(rep, rep.company, a => a.url); await DF.saveFile(doc.output('blob'), DF.Render.fileName(DF.repNo(rep), rep.site_name)); } catch (e) { toast('PDF failed: ' + e.message, 'err'); } };
   if ($('#sAp')) $('#sAp').onclick = async () => { const note = await promptDlg('Approve report ' + esc(DF.repNo(rep)), { label: 'Note to the technician (optional)', textarea: true, ok: 'Approve' }); if (note !== null) act('approve', note); };
   if ($('#sRet')) $('#sRet').onclick = async () => { const note = await promptDlg('Return report ' + esc(DF.repNo(rep)), { label: 'What must be corrected?', textarea: true, ok: 'Return to technician' }); if (note !== null) act('return', note); };
 }, { nav: 'sv_appr' });

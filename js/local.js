@@ -163,7 +163,7 @@ DF.Local = {
     if (p === '/api/reports' && method === 'GET') return this.listReports(q);
     if (p === '/api/reports' && method === 'POST') return this.createReport(body);
     if (p === '/api/reports/previous') { const r = all('reports').filter(r => !r.deleted && r.type !== 'checklist' && r.site_id === +q.site_id && (',' + r.categories + ',').includes(',' + q.template + ',')).sort((a, b) => (b.inspection_date || '').localeCompare(a.inspection_date || '') || b.id - a.id)[0]; return r ? { found: true, report_no: r.report_no, inspection_date: r.inspection_date, sections: clone(r.sections).filter(s => s.template === q.template) } : { found: false }; }
-    if (p === '/api/reports/open') return all('reports').filter(r => !r.deleted && r.status === 'draft' && r.site_id === +q.site_id && r.type === (q.type || 'ppm')).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 5).map(r => ({ id: r.id, report_no: r.report_no, type: r.type, inspection_date: r.inspection_date, updated_at: r.updated_at, created_by_name: r.created_by_name }));
+    if (p === '/api/reports/open') return all('reports').filter(r => !r.deleted && r.status === 'draft' && r.site_id === +q.site_id && r.type === (q.type || 'ppm')).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 5).map(r => ({ id: r.id, report_no: r.report_no, dfs: (r.header || {}).dfs || '', dfs_wait: !!((r.header || {}).dfs_need && !(r.header || {}).dfs), type: r.type, inspection_date: r.inspection_date, updated_at: r.updated_at, created_by_name: r.created_by_name }));
     if (M(/^\/api\/reports\/(\d+)\/head$/)) { const r = mem.reports.get(+m[1]); return { version: r.version, status: r.status, updated_by_name: r.updated_by_name, editors: CLOUD ? DF.Cloud.presence(r.id) : [] }; }
     // ---- site checklist: one master list per site; each month's report is made from it
     if (M(/^\/api\/sites\/(\d+)\/checklist$/)) { const site = mem.sites.get(+m[1]); if (!site) err('Site not found', 404); const ex = this.checklistOf(site.id);
@@ -246,6 +246,11 @@ DF.Local = {
         const extra = r.type === 'checklist' ? {} : { last_status: rc ? row[rc.key] || null : null, last_inspected: r.inspection_date || null };
         await this.upsertEq({ code: row.code, site_id: r.site_id, category: cat, location: row.location, type: row.type || row.kind, capacity: row.capacity, attrs, extra }); } }
   },
+  // 3.25: DFS report numbers (Service, Emergency, Repair, Installation; and the Service Report of a PPM)
+  async dfsNext() { if (CLOUD) return DF.Cloud.dfsNext(); const yr = new Date().getFullYear(); const k = 'counter_dfs_' + yr; const v = (kv(k) || 0) + 1; await setKv(k, v); return `DFS ${String(yr).slice(2)}${String(v).padStart(3, '0')}`; },
+  dfsPending() { return all('reports').filter(r => !r.deleted && r.header && r.header.dfs_need && !r.header.dfs && (!CLOUD || !r._own)).map(r => r.id); },
+  async setDfs(id, no) { const r = mem.reports.get(+id); if (!r || !no || (r.header || {}).dfs) return null; const header = { ...(r.header || {}), dfs: no }; delete header.dfs_need;
+    const n = { ...r, header, version: (r.version || 1) + 1, updated_at: nowSql() }; await put('reports', n); return n; },
   async nextNoAsync(type) { if (!CLOUD) return this.nextNo(type); const pre = (kv('company').report_prefix || {})[type] || (type === 'service' ? 'DF-SR' : type === 'flowtest' ? 'DF-FT' : type === 'technical' ? 'DF-TR' : 'DF-' + type.toUpperCase()); return DF.Cloud.nextNo(`${pre}-${new Date().getFullYear()}-`); },
   nextNo(type) { const pre = (kv('company').report_prefix || {})[type] || (type === 'service' ? 'DF-SR' : type === 'flowtest' ? 'DF-FT' : type === 'technical' ? 'DF-TR' : 'DF-' + type.toUpperCase()); const base = `${pre}-${new Date().getFullYear()}-`; let max = 0; all('reports').forEach(r => { if (r.report_no.startsWith(base)) max = Math.max(max, parseInt(r.report_no.slice(base.length), 10) || 0); }); return base + String(max + 1).padStart(4, '0'); },
   async snapshot(r, action, note) {
@@ -255,6 +260,7 @@ DF.Local = {
     const site = mem.sites.get(+b.site_id); if (!site) err('Please select a site');
     const a = this.analyse(b.sections); const id = nextId('reports'); const name = this.me().name;
     const header = b.header || {}; if (b.type === 'ppm') Num.fill(b.sections, header, { addCol: false });
+    if ((b.type === 'service' || DF.SIMPLE_TYPES.includes(b.type)) && !(b.sections || []).some(x => x.mode === 'form') && !header.dfs) header.dfs_need = true; // 3.25: gets a DFS number
     const team = b.team && CLOUD ? { lead: myUid(), lead_name: name, mode: b.team.mode || 'none', members: (b.team.members || []).map(x => ({ uid: x.uid, name: x.name, part: x.part || null })), parts: b.team.parts || [], done: {}, started_at: nowSql() } : null;
     const r = { id, report_no: await this.nextNoAsync(b.type), type: b.type, status: 'draft', site_id: site.id, client_id: site.client_id, site_name: site.name, client_name: (mem.clients.get(site.client_id) || {}).name || null, title: clean(b.title), inspection_date: header.inspection_date || null, header, sections: b.sections || [], defects: a.defects, defects_count: a.defects.length, items_count: a.count, categories: a.cats, version: 1, created_by: 1, created_by_name: name, updated_by_name: name, created_at: nowSql(), updated_at: nowSql(), deleted: 0,
       ...(team ? { team, team_uids: [team.lead, ...team.members.map(x => x.uid)], who: {} } : {}) };
@@ -413,7 +419,7 @@ DF.Local = {
       for (const row of sec.rows || []) { n++; if (cols.length ? cols.some(k => row[k]) : Object.values(row).some(v => v === 'OK' || v === 'NO' || v === 'NA')) d++; } }
     return n ? Math.round(d / n * 100) : 0; },
   notDoneRow(r) { const site = mem.sites.get(r.site_id) || {}; const t = r.team || null; const me = myUid();
-    return { id: r.id, report_no: r.report_no, type: r.type, title: r.title, status: r.status, site_name: site.name || r.site_name || '', site_name_ar: site.name_ar || r.site_name_ar || '',
+    return { id: r.id, report_no: r.report_no, dfs: (r.header || {}).dfs || '', dfs_wait: !!((r.header || {}).dfs_need && !(r.header || {}).dfs), ppm_no: r.type === 'ppm' && DF.repNo ? DF.repNo(r) : '', type: r.type, title: r.title, status: r.status, site_name: site.name || r.site_name || '', site_name_ar: site.name_ar || r.site_name_ar || '',
       created_at: r.created_at, updated_at: r.updated_at, inspection_date: r.inspection_date, created_by_name: r.created_by_name || '', progress: this.progressOf(r),
       team: t ? { lead: t.lead_name || '', members: (t.members || []).map(x => x.name), lead_me: !r._own } : null, mine: !r._own,
       finished: !!(t && t.done && t.done[me]), deleted_at: r.deleted_at || null }; },
@@ -435,7 +441,7 @@ DF.Local = {
     let rows = all('reports').filter(r => !r.deleted && r.type !== 'checklist').map(r => ({ ...r, site_name: (mem.sites.get(r.site_id) || {}).name, client_name: (mem.clients.get(r.client_id) || {}).name }))
       .filter(r => (svc ? hasSvc(r) : (!q.type || r.type === q.type)) && (!q.status || (q.status === 'pending' ? r.status !== 'approved' : r.status === q.status)) && (!q.site_id || r.site_id === +q.site_id)
         && (!q.from || (r.inspection_date || '') >= q.from) && (!q.to || (r.inspection_date || '') <= q.to) && (!q.category || (',' + r.categories + ',').includes(',' + q.category + ','))
-        && (!s || [r.report_no, r.site_name, r.client_name, r.title].join(' ').toLowerCase().includes(s)))
+        && (!s || (([r.report_no, r.site_name, r.client_name, r.title, (r.header || {}).dfs, DF.repNo ? DF.repNo(r) : ''].join(' ').toLowerCase()) + ' ' + String((r.header || {}).dfs || '').replace(/\s+/g, '').toLowerCase()).includes(s.trim()))) // 3.25: DFS number and the PPM name can be searched
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     const off = +q.offset || 0, lim = +q.limit || 50;
     return { total: rows.length, rows: rows.slice(off, off + lim).map(({ header, sections, defects, ...r }) => ({ ...r, svc_client: (((header || {}).service || {}).client || {}).name || '', svc_signed: !!((((header || {}).service || {}).client || {}).img) })) };

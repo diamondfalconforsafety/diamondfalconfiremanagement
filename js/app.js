@@ -146,6 +146,42 @@ DF.liveCols = sec => { const cols = (sec.def && sec.def.columns) || []; const t 
   if (!t || !t.definition || !Array.isArray(t.definition.columns)) return cols; const keep = new Set(t.definition.columns.map(c => c.key)); const live = cols.filter(c => keep.has(c.key)); return live.length ? live : cols; };
 DF.attUrl = a => a.url || (window.DF_API ? `${window.DF_API}/api/attachments/${a.id}?t=${encodeURIComponent(localStorage.getItem('dfs_token') || '')}` : '/api/attachments/' + a.id);
 DF.native = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+// 3.25: update message in the Android app – the website keeps download/version.json; a newer version shows "Update now"
+DF.Update = (() => {
+  const SITE = 'https://diamondfalconforsafety.github.io/diamondfalconfiremanagement/';
+  const url = () => { try { return localStorage.getItem('dfs_upd_url') || SITE; } catch (e) { return SITE; } };
+  const on = () => DF.native() || (() => { try { return localStorage.getItem('dfs_upd_test') === '1'; } catch (e) { return false; } })();
+  const num = v => String(v || '0').split('.').map(x => parseInt(x, 10) || 0);
+  const newer = (a, b) => { const x = num(a), y = num(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+  const AR = () => window.DF_LANG === 'ar';
+  let busy = false, last = 0;
+  async function check(manual) {
+    if (busy || (!manual && !on()) || !navigator.onLine) { if (manual && !navigator.onLine) toast(AR() ? 'لا يوجد اتصال بالإنترنت' : 'No internet connection', 'warn'); return; }
+    if (!manual && Date.now() - last < 6 * 3600 * 1000) return; busy = true; last = Date.now();
+    try { const v = await (await fetch(url() + 'download/version.json?t=' + Date.now(), { cache: 'no-store' })).json(); const mine = window.DF_VERSION || '0';
+      if (!newer(v.version, mine)) { if (manual) toast(AR() ? `لديك أحدث إصدار (${mine})` : `You have the latest version (${mine})`); return; }
+      let later = ''; try { later = localStorage.getItem('dfs_upd_later') || ''; } catch (e) {}
+      if (!manual && later === v.version + '|' + new Date().toISOString().slice(0, 10)) return; // "Later" = ask again tomorrow
+      show(v, mine);
+    } catch (e) { if (manual) toast(AR() ? 'تعذر التحقق من التحديث' : 'Could not check for updates', 'warn'); } finally { busy = false; } }
+  function show(v, mine) {
+    const notes = ((AR() && v.notes_ar) || v.notes || []).map(n => `<li>${esc(n)}</li>`).join('');
+    const m = modal({ title: AR() ? 'يتوفر إصدار جديد' : 'New version available', cls: 'upd-modal',
+      body: `<div class="upd-top">${ic('download')}<div><b>Diamond Falcon Fire Management ${esc(v.version)}</b><div class="small muted">${AR() ? `لديك الإصدار ${esc(mine)}` : `You have version ${esc(mine)}`} · <span dir="ltr">${esc(v.size || '')}</span></div></div></div>
+        ${notes ? `<div class="small" style="margin:10px 0 4px"><b>${AR() ? 'الجديد' : "What's new"}</b></div><ul class="upd-notes">${notes}</ul>` : ''}
+        <div class="alert info small" style="margin-top:10px"><div>${AR() ? 'يتم تحديث نفس التطبيق – تبقى بياناتك وتسجيل دخولك.' : 'The same app is updated – your data and sign-in are kept.'}</div></div>`,
+      foot: `<button class="btn" data-later>${AR() ? 'لاحقاً' : 'Later'}</button><button class="btn primary" data-upd>${ic('download')} ${AR() ? 'حدّث الآن' : 'Update now'}</button>` });
+    $('[data-later]', m.el).onclick = () => { try { localStorage.setItem('dfs_upd_later', v.version + '|' + new Date().toISOString().slice(0, 10)); } catch (e) {} m.close(); };
+    $('[data-upd]', m.el).onclick = () => { const apk = url() + (v.apk || 'download/DF-Fire-Safety.apk');
+      m.body.innerHTML = `<div class="upd-top">${ic('download')}<div><b>${AR() ? 'جارٍ التنزيل…' : 'Downloading the update…'}</b><div class="small muted">DF-Fire-Safety.apk · ${esc(v.size || '')}</div></div></div>
+        <ol class="upd-steps"><li>${AR() ? 'عند انتهاء التنزيل اضغط على الملف (أو «فتح»).' : 'When the download finishes, tap the file (or "Open").'}</li><li>${AR() ? 'اضغط «تحديث» / «تثبيت».' : 'Tap "Update" / "Install".'}</li><li>${AR() ? 'افتح التطبيق – تم.' : 'Open the app – done.'}</li></ol>
+        <div class="small muted">${AR() ? 'في المرة الأولى قد يطلب أندرويد السماح بالتثبيت من هذا المصدر – اضغط «الإعدادات» ثم فعّل «السماح».' : 'The first time, Android may ask to allow installs from this source – tap "Settings" and turn on "Allow".'}</div>`;
+      m.foot.innerHTML = `<button class="btn primary" data-close>${AR() ? 'حسناً' : 'OK'}</button>`;
+      if (DF.native()) window.location.href = apk; else if (!(function () { try { return localStorage.getItem('dfs_upd_test') === '1'; } catch (e) { return false; } })()) window.open(apk, '_blank'); };
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(() => check(false), 1500); });
+  return { check, newer };
+})();
 // save or share a generated file (PDF, backup). In the Android app: saved to Documents and the share menu opens.
 DF.saveFile = async function (blob, name) {
   if (window.DF_ART) return DF.Art.save(blob, name);
@@ -338,6 +374,8 @@ DF.start = async function () {
     if (!ok) { const sp = $('#splash'); if (sp) sp.remove(); return DF.cloudLogin(why); }
   } else if (window.DF_LOCAL) { try { await DF.Local.init(); } catch (e) { $('#app').innerHTML = '<div class="empty">Storage is not available on this device: ' + esc(e.message) + '</div>'; return; } }
   if (!window.DF_ART && (!window.DF_APP || window.DF_WEB) && !DF.native() && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register(window.DF_OPEN ? 'sw.js' : '/sw.js').catch(() => {});
+  setTimeout(() => { try { DF.Update.check(false); } catch (e) {} }, 4000); // 3.25: Android app – is there a newer version?
+  setTimeout(() => { try { if (DF.Dfs) DF.Dfs.sweep().catch(() => {}); } catch (e) {} }, 6000); // 3.25: reports made without internet get their DFS number
   const shareMatch = location.pathname.match(/^\/s\/([\w-]+)/);
   const t0 = Date.now();
   if (shareMatch) { $('#splash').remove(); return DF.Render.sharePage(shareMatch[1]); }
@@ -572,7 +610,9 @@ route('/profile', async () => {
   ${window.DF_APP ? `<div class="card" style="margin-top:14px"><div class="card-h"><h2>How the app works</h2></div><div class="card-b stack">
     <div><b>${window.DF_OPEN ? 'Online account – your own workspace' : window.DF_ART ? 'Web page – shared with the team (account sign-in)' : window.DF_CLOUD ? 'Google cloud – shared with the team' : window.DF_LOCAL ? 'This phone only' : 'Company team'}</b>${window.DF_CLOUD ? ` · <span class="small muted no-tr">${esc(me.email)}</span>` : ''}${window.DF_API ? ` · <span class="small muted">${esc(window.DF_API)}</span>` : ''}</div>
     ${window.DF_OPEN ? '<div class="small muted">Your reports, sites and checklists are saved in your own account. Sign in on any phone or computer to open them.</div>' : window.DF_ART ? '<div class="small muted">Everyone works on the same data from this one link. The owner adds people with the Share button of the page (give technicians “Contributor” access).</div>' : window.DF_CLOUD ? `${me.role === 'admin' ? `<div class="small muted">Technicians need these Google cloud settings once. Send them by WhatsApp:</div><button class="btn lg" id="cfgShare">${ic('share')} <span>Send settings to a technician</span></button>` : ''}<button class="btn lg" id="toTeam">${ic('gear')} <span>Change how the app works</span></button>` : window.DF_LOCAL ? `<button class="btn navy lg" id="toTeam">${ic('users')} <span>Connect to company server</span></button>` : `<button class="btn lg" id="toLocal">${ic('user')} <span>This phone only</span></button>`}</div></div>` : ''}
+  ${DF.native() || (() => { try { return localStorage.getItem('dfs_upd_test') === '1'; } catch (e) { return false; } })() ? `<div class="card" style="margin-top:14px"><div class="card-h"><h2>App version · إصدار التطبيق</h2></div><div class="card-b row" style="gap:10px;align-items:center"><b class="grow">Version ${esc(window.DF_VERSION || '')}</b><button class="btn" id="updChk">${ic('download')} Check for updates</button></div></div>` : ''}
   <div class="card ${window.DF_LOCAL ? 'hidden' : ''}" style="margin-top:14px"><div class="card-h"><h2>My permissions</h2></div><div class="card-b chips">${me.perms.map(p => `<span class="chip on" style="cursor:default">${esc(p)}</span>`).join('') || '<span class="muted">No special permissions</span>'}</div></div>`;
+  if ($('#updChk')) $('#updChk').onclick = () => DF.Update.check(true);
   if ($('#cfgShare')) $('#cfgShare').onclick = () => DF.shareCloudConfig();
   if ($('#toTeam')) $('#toTeam').onclick = () => { try { localStorage.removeItem('dfs_mode'); } catch {} DF.modeScreen(); };
   if ($('#toLocal')) $('#toLocal').onclick = async () => { if (await confirmDlg('Switch to this phone only? Team reports stay on the server.', { ok: 'Switch' })) { try { localStorage.setItem('dfs_mode', 'local'); localStorage.removeItem('dfs_token'); } catch {} location.hash = '#/dashboard'; location.reload(); } };
